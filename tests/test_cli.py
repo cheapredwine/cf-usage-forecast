@@ -24,15 +24,15 @@ class Stub:
 
 def test_resolve_account_by_exact_name(monkeypatch):
     monkeypatch.delenv("CLOUDFLARE_ACCOUNT_ID", raising=False)
-    s = Stub([{"id": "a" * 32, "name": "JSherron Test Account"}, {"id": "b" * 32, "name": "X"}])
-    assert cli.resolve_account(s, "JSherron Test Account") == ("a" * 32, "JSherron Test Account")
+    s = Stub([{"id": "a" * 32, "name": "Example Account"}, {"id": "b" * 32, "name": "X"}])
+    assert cli.resolve_account(s, "Example Account") == ("a" * 32, "Example Account")
 
 
 def test_resolve_account_ambiguous_or_missing_names_the_choices(monkeypatch):
     monkeypatch.delenv("CLOUDFLARE_ACCOUNT_ID", raising=False)
     s = Stub([{"id": "b" * 32, "name": "Other"}])
     try:
-        cli.resolve_account(s, "JSherron Test Account")
+        cli.resolve_account(s, "Example Account")
     except cli.ApiError as e:
         assert "Other" in str(e) and "b" * 32 not in str(e)
     else:
@@ -152,3 +152,10 @@ def test_listing_denied_without_id_explains_the_fix():
 
     with pytest.raises(cli.ApiError, match="secrets/cloudflare-account-id"):
         cli.resolve_account(Stub(fail=True), "Named")
+
+
+def test_no_account_configured_and_no_name_explains_the_options():
+    import pytest
+
+    with pytest.raises(cli.ApiError, match="No account selected"):
+        cli.resolve_account(Stub([{"id": "a" * 32, "name": "Example Account"}]), None)
