@@ -1,0 +1,20 @@
+DISCLAIMER.md
+  h_5158a477a6231b 1-46
+LICENSE
+  h_5158a477a6231b 1-21
+README.md
+  h_5158a477a6231b 3-6
+pyproject.toml
+  h_5158a477a6231b 6-7
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "df85fa0e9dda7782970cbeff5b23ef0b73ddd1c8",
+  "prompts": {},
+  "humans": {
+    "h_5158a477a6231b": {
+      "author": "Jason Sherron <jsherron@cloudflare.com>"
+    }
+  }
+}
