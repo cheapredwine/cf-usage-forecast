@@ -15,7 +15,7 @@ import pandas as pd
 from . import collect as col
 from . import report, stats, synth
 from .catalog import CATALOG, all_metrics
-from .client import ApiError, Client, load_token
+from .client import ApiError, Client, load_account_id, load_token
 
 ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_ACCOUNT = "JSherron Test Account"
@@ -78,7 +78,7 @@ def analyze(
 
 
 def resolve_account(client: Client, name: str) -> tuple[str, str]:
-    env = os.environ.get("CLOUDFLARE_ACCOUNT_ID", "").strip()
+    env = load_account_id()
     if env:
         # Some tokens cannot list accounts; the GraphQL calls still prove access.
         try:
@@ -86,7 +86,13 @@ def resolve_account(client: Client, name: str) -> tuple[str, str]:
         except ApiError:
             return env, name
         return env, names.get(env) or name
-    accts = client.accounts()
+    try:
+        accts = client.accounts()
+    except ApiError as e:
+        raise ApiError(
+            f"{e}. Account API tokens may not be able to list accounts: put the account ID "
+            "in secrets/cloudflare-account-id (mode 0600) or set CLOUDFLARE_ACCOUNT_ID"
+        ) from None
     match = [a for a in accts if a.get("name") == name]
     if len(match) != 1:
         names = ", ".join(sorted(a.get("name", "?") for a in accts)) or "none"

@@ -41,21 +41,26 @@ median and 80%/95% bands), `status.json` (per-dataset result).
 
 ## API token
 
-Create a **user API token** (dashboard: My Profile, API Tokens, Create Token, Custom
-token) with only:
+Create an **Account API token** (dashboard: Manage account, Settings, Access
+management, Account API tokens, Create token) with two permission policies:
 
-| Scope | Permission |
+| Policy scope | Permissions |
 | --- | --- |
-| Account, Account Analytics | Read |
-| Zone, Analytics | Read |
-| Zone, Zone | Read (lists the zones to sum HTTP and DNS usage) |
+| Entire Account | Account Analytics: Read |
+| All Domains (or Specified Domains) | Analytics: Read, Zone: Read |
 
-Account resources: include JSherron Test Account. Zone resources: all zones from that
-account. Then either export `CLOUDFLARE_API_TOKEN`, or copy
-`secrets/cloudflare-api-token.example` to `secrets/cloudflare-api-token`, put the
-token on the first line and `chmod 600` it. The tool refuses a token file other users
-can read, and never prints the token. `CLOUDFLARE_ACCOUNT_ID` overrides the account
-name lookup.
+Permission names can differ slightly between the account and user token screens. Then
+put the values in the gitignored `secrets/` folder (or the environment):
+
+| Value | File (mode 0600, first line) | Environment |
+| --- | --- | --- |
+| Token | `secrets/cloudflare-api-token` | `CLOUDFLARE_API_TOKEN` |
+| Account ID | `secrets/cloudflare-account-id` | `CLOUDFLARE_ACCOUNT_ID` |
+
+With an account ID set, the tool does not need to list accounts (account tokens may not
+be able to). Without one, it looks the account up by `--account-name`. The tool refuses
+secret files other users can read and never prints the token. Tests never read
+`secrets/`.
 
 ## What it collects
 
