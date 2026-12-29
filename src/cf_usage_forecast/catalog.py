@@ -17,6 +17,8 @@ from dataclasses import dataclass, field
 
 @dataclass(frozen=True)
 class Metric:
+    """One number to track per day, such as requests or stored bytes."""
+
     key: str  # stable id used in output files
     label: str
     path: str  # "sum.requests", "max.payloadSize", or "count"
@@ -26,6 +28,8 @@ class Metric:
 
 @dataclass(frozen=True)
 class Dataset:
+    """One GraphQL Analytics node and how to query it for daily totals."""
+
     key: str
     node: str
     scope: str  # "account" or "zone"
@@ -130,4 +134,5 @@ CATALOG: tuple[Dataset, ...] = (
 
 
 def all_metrics() -> dict[str, Metric]:
+    """Every metric in the catalog, keyed by its stable id."""
     return {m.key: m for ds in CATALOG for m in ds.metrics}

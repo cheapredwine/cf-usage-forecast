@@ -39,6 +39,39 @@ contains account data): `report.html` (charts embedded),
 `report.md`, `charts/*.png`, `usage.csv` (raw daily series), `forecast.csv` (daily
 median and 80%/95% bands), `status.json` (per-dataset result).
 
+## How it works (a five-minute tour)
+
+This is a demo: it shows one sound way to turn Cloudflare analytics into a usage
+forecast, not a billing-grade prediction. The pipeline has four steps, one module each:
+
+```text
+  catalog.py        collect.py               stats.py                 report.py
+  what to read  ->  read it from the    ->   clean, test, model,  ->  charts and an
+  (datasets and     GraphQL Analytics        simulate 2,000           HTML/Markdown
+   metrics)         API, one series          possible futures         report
+                    per metric per day       per metric
+```
+
+1. **Collect** (`collect.py`, using `client.py`). For each dataset in `catalog.py`,
+   ask the API how far back this token may read, then fetch daily totals in chunks.
+   Result: one daily series per metric, saved as `usage.csv`.
+2. **Find the current level** (`stats.last_regime_start`). Demo and test traffic tends
+   to jump between levels rather than grow smoothly. The forecast only uses data since
+   the last big jump, so one old burst of traffic does not look like a trend.
+3. **Pick models by testing them** (`stats.cross_validate`). Four simple models each
+   forecast the last few weeks from the data before them; the ones that beat a naive
+   "same as last week" forecast are kept.
+4. **Simulate the future** (`stats.forecast`). The kept models generate 2,000 possible
+   next years each day at a time. The middle of those futures is the forecast; the
+   spread is the range (80% and 95%). A guardrail drops any model whose futures run
+   past 10x the busiest day seen.
+5. **Report** (`report.py`). One chart per metric plus a summary table, embedded in a
+   single `report.html`.
+
+Read `stats.forecast` top to bottom to follow a single metric through steps 2 to 4.
+Every module starts with a short explanation, and every function has a docstring. The
+"Statistical method" section below gives the exact rules and how well they hold up.
+
 ## API token
 
 Create an **Account API token** (dashboard: Manage account, Settings, Access

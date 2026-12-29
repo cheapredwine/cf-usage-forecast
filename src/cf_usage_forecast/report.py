@@ -26,6 +26,7 @@ BLUE = "#1F6FB2"
 
 
 def human(v: float | None, unit: str) -> str:
+    """Format a number for people: 1.2M, 3.4 GB."""
     if v is None or not np.isfinite(v):
         return "n/a"
     if unit == "bytes":
@@ -41,6 +42,7 @@ def human(v: float | None, unit: str) -> str:
 
 
 def pct(v: float | None) -> str:
+    """Format a ratio as a signed percent, clipped at +/-999%."""
     if v is None or not np.isfinite(v):
         return "n/a"
     if abs(v) > 9.99:
@@ -50,6 +52,8 @@ def pct(v: float | None) -> str:
 
 @dataclass
 class Entry:
+    """One metric's history, forecast and trend test, ready to report."""
+
     metric: Metric
     history: pd.Series
     fc: Forecast
@@ -57,6 +61,7 @@ class Entry:
 
 
 def chart(e: Entry, path: Path) -> None:
+    """Draw one metric: history, 7-day mean, outliers, forecast median and bands."""
     fig, ax = plt.subplots(figsize=(11, 4.6), dpi=120)
     h = e.history
     ax.plot(h.index, h.values, ".", color="#999", ms=3, label="daily")
@@ -109,10 +114,12 @@ def overview(entries: list[Entry], path: Path) -> None:
 
 
 def _img(path: Path) -> str:
+    """Embed a PNG in HTML as a data: URL, so the report is a single file."""
     return "data:image/png;base64," + base64.b64encode(path.read_bytes()).decode()
 
 
 def summary_rows(entries: list[Entry], horizon: int) -> list[dict[str, str]]:
+    """One summary-table row per metric, as display strings."""
     rows = []
     for e in entries:
         m, fc, t = e.metric, e.fc, e.trend
@@ -215,6 +222,7 @@ def write(
     warnings: list[str],
     horizon: int,
 ) -> tuple[Path, Path]:
+    """Write charts, forecast.csv, report.md and report.html into `out`."""
     for e in entries:  # metric keys become file names: never let one leave charts/
         if not SAFE_KEY.match(e.metric.key):
             raise ValueError(f"unsafe metric key {e.metric.key!r}")

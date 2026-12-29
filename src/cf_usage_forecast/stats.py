@@ -47,6 +47,8 @@ HORIZON = 365
 
 @dataclass
 class Trend:
+    """Result of the trend test on weekly totals."""
+
     weeks: int
     annual_growth: float | None  # Theil-Sen on log weekly totals, annualized
     growth_lo: float | None
@@ -57,6 +59,8 @@ class Trend:
 
 @dataclass
 class Forecast:
+    """A metric's forecast: daily quantiles, 12-month totals, and how it was made."""
+
     metric: str
     history_days: int
     zero_share: float
@@ -198,6 +202,12 @@ def fit_window(y_raw: np.ndarray) -> tuple[int, int]:
 
 
 class SeasonalNaive:
+    """Benchmark: each future day repeats the same weekday of the last week.
+
+    Used to score the other models in cross-validation; not used to simulate a
+    year, because as a random walk it compounds every past swing.
+    """
+
     name = "seasonal naive"
 
     def __init__(self, y: np.ndarray):
@@ -206,10 +216,12 @@ class SeasonalNaive:
         self.diffs = d - d.mean() if len(d) else np.zeros(1)
 
     def point(self, h: int) -> np.ndarray:
+        """Point forecast: repeat the last 7 days."""
         last = self.y[-SEASON:]
         return np.array([last[i % SEASON] for i in range(h)])
 
     def paths(self, h: int, n: int, rng: np.random.Generator) -> np.ndarray:
+        """Simulated paths: a weekly random walk with bootstrapped weekly changes."""
         out = np.empty((n, h))
         hist = np.tile(self.y[-SEASON:], (n, 1))
         for i in range(h):
@@ -236,10 +248,14 @@ class BootstrapMean:
         self.drift_sd = (hi - lo) / 3.92
 
     def point(self, h: int) -> np.ndarray:
+        """Point forecast: the median of recent days with the same weekday."""
         prof = {d: np.median(self.r[self.dow == d]) for d in range(SEASON)}
         return np.array([prof[(self.end_dow + i) % SEASON] for i in range(h)])
 
     def paths(self, h: int, n: int, rng: np.random.Generator) -> np.ndarray:
+        """Simulated paths: resample recent same-weekday values, then add level and
+        drift uncertainty.
+        """
         out = np.empty((n, h))
         for i in range(h):
             pool = self.r[self.dow == (self.end_dow + i) % SEASON]
@@ -251,6 +267,8 @@ class BootstrapMean:
 
 
 class DampedETS:
+    """Exponential smoothing with a damped trend and weekly seasonality (statsmodels)."""
+
     name = "damped-trend ETS"
 
     def __init__(self, y: np.ndarray):
@@ -270,9 +288,11 @@ class DampedETS:
             raise RuntimeError("ETS fit did not converge")
 
     def point(self, h: int) -> np.ndarray:
+        """Point forecast from the fitted model."""
         return np.asarray(self.res.forecast(h))
 
     def paths(self, h: int, n: int, rng: np.random.Generator) -> np.ndarray:
+        """Simulated paths with bootstrapped residuals, shape (n, h)."""
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
             # Bootstrap the fitted residuals rather than assume normal errors.
@@ -287,6 +307,8 @@ class DampedETS:
 
 
 class RobustTrend:
+    """Straight-line trend fitted with Theil-Sen (robust to outliers) plus a weekday profile."""
+
     name = "robust trend"
 
     def __init__(self, y: np.ndarray):
@@ -304,13 +326,18 @@ class RobustTrend:
         self.n = len(y)
 
     def _det(self, h: int, slope: float) -> np.ndarray:
+        """The deterministic line plus weekday profile for the next h days."""
         t = np.arange(self.n, self.n + h)
         return self.level + slope * (t - self.tc) + self.prof[t % SEASON]
 
     def point(self, h: int) -> np.ndarray:
+        """Point forecast: the fitted line continued."""
         return self._det(h, self.slope)
 
     def paths(self, h: int, n: int, rng: np.random.Generator) -> np.ndarray:
+        """Simulated paths: slope drawn from its uncertainty plus block-bootstrapped
+        residuals.
+        """
         slopes = rng.normal(self.slope, self.sd, size=n)
         base = np.stack([self._det(h, s) for s in slopes])
         # Moving-block bootstrap (one-week blocks) keeps short-range autocorrelation.
@@ -324,6 +351,9 @@ MODELS = (SeasonalNaive, BootstrapMean, DampedETS, RobustTrend)
 
 
 def mase(actual: np.ndarray, pred: np.ndarray, train: np.ndarray) -> float:
+    """Mean absolute scaled error: forecast error divided by the error of a naive
+    weekly forecast on the training data. Below 1 beats that naive forecast.
+    """
     scale = np.mean(np.abs(train[SEASON:] - train[:-SEASON]))
     if not np.isfinite(scale) or scale == 0:
         scale = np.mean(np.abs(np.diff(train))) or 1e-9
@@ -370,6 +400,9 @@ def cross_validate(
 
 
 def trend_test(values: pd.Series) -> Trend:
+    """Is the metric trending? Mann-Kendall p-value and Theil-Sen annual growth,
+    both on full weekly totals.
+    """
     weekly = values.resample("W-SUN").agg(["sum", "count"])
     weekly = weekly[weekly["count"] == 7]["sum"]  # full weeks only
     # Under a quarter of weekly points, an annualized slope says nothing useful.
@@ -388,6 +421,7 @@ def trend_test(values: pd.Series) -> Trend:
 
 
 def tier_for(days: int) -> str:
+    """Confidence label from the number of observed days in the modeled window."""
     if days < MIN_DAYS:
         return "none"
     if days < 90:
@@ -398,6 +432,7 @@ def tier_for(days: int) -> str:
 
 
 def _no_forecast(metric, s, days, zero_share, n_obs, start, notes, horizon, out, y, cv=None):
+    """A Forecast with no future values, for when forecasting would be misleading."""
     dates = pd.date_range(s.index[-1] + pd.Timedelta(days=1), periods=horizon, freq="D")
     empty = np.array([])
     return Forecast(
@@ -430,6 +465,13 @@ def forecast(
     n_paths: int = 2000,
     seed: int = 7,
 ) -> Forecast:
+    """Forecast one metric `horizon` days ahead.
+
+    Steps: clean the series, find the current level regime, cross-validate the
+    models, combine the ones that win, simulate futures, apply the guardrail, and
+    summarize the simulated paths as quantiles and totals. `kind` is "flow" (adds up
+    over days, gets a 12-month total) or "level" (a point-in-time value).
+    """
     s = s.astype(float).sort_index()
     s = s.asfreq("D")  # calendar grid: model positions are days, so gaps must be rows
     observed = s.notna().to_numpy()
@@ -523,6 +565,7 @@ def forecast(
     jumps = (yr - y_fit)[out_fit]
 
     def simulate(M, n):
+        """Simulate n future paths from model M, with spikes added back as jumps."""
         p = M(y_fit).paths(horizon, n, rng)
         # Outliers were removed for fitting, but spikes (attacks, launches, batch jobs)
         # will happen again: each future day jumps with the Jeffreys estimate of the
@@ -533,6 +576,7 @@ def forecast(
         return p
 
     def accept(M, p):
+        """Keep a model's paths only if they are finite and stay within the cap."""
         if not np.isfinite(p).all():
             notes.append(f"{M.name} produced non-finite paths; left out.")
             return False

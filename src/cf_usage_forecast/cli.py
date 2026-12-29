@@ -22,6 +22,7 @@ DEFAULT_ACCOUNT = "JSherron Test Account"
 
 
 def _today() -> dt.date:
+    """Today's date in UTC (the API's day boundaries are UTC)."""
     return dt.datetime.now(dt.UTC).date()
 
 
@@ -45,6 +46,7 @@ def claim(out: Path) -> None:
 
 
 def _stamp() -> str:
+    """A UTC timestamp for naming a new output folder."""
     return dt.datetime.now(dt.UTC).strftime("%Y-%m-%dT%H%M%SZ")
 
 
@@ -58,6 +60,11 @@ def analyze(
     horizon: int,
     seed: int,
 ) -> tuple[Path, Path]:
+    """Forecast and trend-test every series, then write the report.
+
+    Unknown metric names (from a hand-edited CSV) are skipped, so they can never
+    become file names.
+    """
     metrics = all_metrics()
     entries = []
     for key, s in series.items():
@@ -80,6 +87,11 @@ def analyze(
 
 
 def resolve_account(client: Client, name: str) -> tuple[str, str]:
+    """Return (account ID, display name) for the account to read.
+
+    Uses the ID from CLOUDFLARE_ACCOUNT_ID or secrets/cloudflare-account-id when set;
+    otherwise looks the account up by exact name in the accounts the token can list.
+    """
     env = load_account_id()
     if env:
         # Some tokens cannot list accounts; the GraphQL calls still prove access.
@@ -103,6 +115,7 @@ def resolve_account(client: Client, name: str) -> tuple[str, str]:
 
 
 def cmd_run(a: argparse.Namespace) -> int:
+    """`run`: pull usage from the API, save it, then analyze it."""
     out = fresh_dir(a.out, ROOT / "output" / _stamp())  # before any API call
     client = Client(load_token())
     try:
@@ -144,6 +157,7 @@ def cmd_run(a: argparse.Namespace) -> int:
 
 
 def cmd_analyze(a: argparse.Namespace) -> int:
+    """`analyze`: re-run the statistics on a saved usage.csv (no API calls)."""
     csv = Path(a.csv)
     series = col.from_frame(pd.read_csv(csv))
     status_file = csv.parent / "status.json"
@@ -167,6 +181,7 @@ def cmd_analyze(a: argparse.Namespace) -> int:
 
 
 def cmd_demo(a: argparse.Namespace) -> int:
+    """`demo`: run everything on synthetic data with known growth (no API calls)."""
     out = fresh_dir(a.out, ROOT / "output" / f"demo-{_stamp()}")
     html, _ = analyze(
         synth.demo_set(),
@@ -184,6 +199,7 @@ def cmd_demo(a: argparse.Namespace) -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
+    """Command-line entry point. Returns the process exit code."""
     p = argparse.ArgumentParser(prog="cf-usage-forecast", description=__doc__)
     sub = p.add_subparsers(dest="cmd", required=True)
     common = argparse.ArgumentParser(add_help=False)

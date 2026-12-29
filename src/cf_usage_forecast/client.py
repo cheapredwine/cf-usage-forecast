@@ -33,6 +33,7 @@ _KNOWN: set[str] = set()  # the live token, registered by Client, redacted verba
 
 
 def redact(text: str) -> str:
+    """Remove the live token, any bearer token and any 32-hex ID from text."""
     for secret in _KNOWN:
         text = text.replace(secret, "<redacted>")
     for pat, sub in _SECRETISH:
@@ -81,6 +82,7 @@ def load_account_id(path: Path | None = None) -> str | None:
 
 
 def load_token(path: Path | None = None) -> str:
+    """Return the API token from CLOUDFLARE_API_TOKEN or the private token file."""
     path = path or TOKEN_FILE
     token = os.environ.get(TOKEN_ENV, "").strip()
     if token:
@@ -95,6 +97,8 @@ def load_token(path: Path | None = None) -> str:
 
 
 class Client:
+    """Small read-only Cloudflare API client (two REST lists and GraphQL queries)."""
+
     def __init__(
         self,
         token: str,
@@ -115,10 +119,15 @@ class Client:
         self._sleep = sleep
 
     def close(self) -> None:
+        """Close the HTTP connection pool."""
         self._http.close()
 
     def _send(self, method: str, url: str, **kw: Any) -> dict:
         # The whole request surface: two REST lists and GraphQL. Nothing else is callable.
+        """Send one allowed request, retrying network errors, 429s and 5xx.
+
+        Only three routes exist; anything else raises before any network call.
+        """
         if (method, url) not in {("GET", "/accounts"), ("GET", "/zones"), ("POST", "/graphql")}:
             raise ApiError(f"refusing {method} {url}: not a read-only route of this tool")
         if url == "/graphql":
@@ -149,6 +158,7 @@ class Client:
     # ---- REST (read-only lists) -------------------------------------------------
 
     def _list(self, path: str, params: dict[str, Any]) -> list[dict]:
+        """Fetch every page of a REST list endpoint and return all items."""
         out: list[dict] = []
         page = 1
         while True:
@@ -179,9 +189,11 @@ class Client:
             page += 1
 
     def accounts(self) -> list[dict]:
+        """Accounts this token can see (GET /accounts)."""
         return self._list("/accounts", {})
 
     def zones(self, account_id: str) -> list[dict]:
+        """Zones in one account (GET /zones?account.id=...)."""
         return self._list("/zones", {"account.id": account_id})
 
     # ---- GraphQL ----------------------------------------------------------------
@@ -203,13 +215,16 @@ class Client:
 
 
 def _errors(body: dict) -> str:
+    """Join the error messages of an API response into one string."""
     errs = body.get("errors") or []
     return "; ".join(str(e.get("message", e)) if isinstance(e, dict) else str(e) for e in errs)
 
 
 def _posint(v: object) -> bool:
+    """True for a positive int (not a bool)."""
     return isinstance(v, int) and not isinstance(v, bool) and v > 0
 
 
 def _nonneg(v: object) -> bool:
+    """True for a non-negative int (not a bool)."""
     return isinstance(v, int) and not isinstance(v, bool) and v >= 0

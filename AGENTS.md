@@ -6,6 +6,13 @@ Public Cloudflare API only. **Public** GitHub repo `cheapredwine/cf-usage-foreca
 everything committed is world-readable. MIT license, DISCLAIMER.md and README banner
 (canonical text, keep verbatim). CI: `.github/workflows/verify.yml` runs `make verify`.
 
+## Scope
+
+This is a **demo** (Jason, Dec 29, 2026): readable, documented and honest about
+uncertainty, not high fidelity. Prefer clarity over statistical refinement, keep
+changes small, and timebox review rounds. Write for a reader new to the code: every
+module and function gets a short docstring.
+
 ## Rules
 
 - **Read-only.** REST `GET` and GraphQL queries to `api.cloudflare.com` only.
