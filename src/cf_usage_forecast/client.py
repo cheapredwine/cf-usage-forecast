@@ -17,7 +17,10 @@ import httpx
 
 API = "https://api.cloudflare.com/client/v4"
 TOKEN_ENV = "CLOUDFLARE_API_TOKEN"
-TOKEN_FILE = Path(__file__).resolve().parents[2] / "secrets" / "cloudflare-api-token"
+SECRETS = Path(__file__).resolve().parents[2] / "secrets"
+TOKEN_FILE = SECRETS / "cloudflare-api-token"
+ACCOUNT_ENV = "CLOUDFLARE_ACCOUNT_ID"
+ACCOUNT_FILE = SECRETS / "cloudflare-account-id"
 
 
 _SECRETISH = (
@@ -44,31 +47,47 @@ class ApiError(RuntimeError):
         super().__init__(redact(str(msg)))
 
 
-def load_token(path: Path = TOKEN_FILE) -> str:
-    token = os.environ.get(TOKEN_ENV, "").strip()
-    if token:
-        return token
+def _read_private(path: Path) -> str | None:
+    """First non-comment line of a private regular file you own, or None if absent."""
     try:
         # Nonblocking so a FIFO cannot hang the open; no symlinks.
         fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | getattr(os, "O_NOFOLLOW", 0))
     except FileNotFoundError:
-        fd = None
+        return None
     except OSError as e:
         raise ApiError(f"cannot open {path}: {e.strerror}") from None
-    if fd is not None:
-        with os.fdopen(fd) as f:  # check the file we actually read, not a second lookup
-            st = os.fstat(f.fileno())
-            if not stat.S_ISREG(st.st_mode):
-                raise ApiError(f"{path} is not a regular file")
-            if st.st_mode & (stat.S_IRWXG | stat.S_IRWXO) or st.st_uid != os.getuid():
-                raise ApiError(f"{path} must be owned by you with mode 0600; run: chmod 600 {path}")
-            try:
-                lines = [ln.strip() for ln in f.read(4096).splitlines()]
-            except OSError, UnicodeDecodeError:
-                raise ApiError(f"cannot read {path}") from None
-        token = next((ln for ln in lines if ln and not ln.startswith("#")), "")
-        if token and not token.startswith("PASTE-"):
-            return token
+    with os.fdopen(fd) as f:  # check the file we actually read, not a second lookup
+        st = os.fstat(f.fileno())
+        if not stat.S_ISREG(st.st_mode):
+            raise ApiError(f"{path} is not a regular file")
+        if st.st_mode & (stat.S_IRWXG | stat.S_IRWXO) or st.st_uid != os.getuid():
+            raise ApiError(f"{path} must be owned by you with mode 0600; run: chmod 600 {path}")
+        try:
+            lines = [ln.strip() for ln in f.read(4096).splitlines()]
+        except OSError, UnicodeDecodeError:
+            raise ApiError(f"cannot read {path}") from None
+    return next((ln for ln in lines if ln and not ln.startswith("#")), "")
+
+
+def load_account_id(path: Path | None = None) -> str | None:
+    """CLOUDFLARE_ACCOUNT_ID, else secrets/cloudflare-account-id, else None."""
+    path = path or ACCOUNT_FILE  # looked up at call time so tests can redirect it
+    value = os.environ.get(ACCOUNT_ENV, "").strip() or _read_private(path)
+    if not value:
+        return None
+    if not re.fullmatch(r"[0-9a-f]{32}", value):
+        raise ApiError(f"account ID from {ACCOUNT_ENV} or {path} is not 32 lowercase hex")
+    return value
+
+
+def load_token(path: Path | None = None) -> str:
+    path = path or TOKEN_FILE
+    token = os.environ.get(TOKEN_ENV, "").strip()
+    if token:
+        return token
+    token = _read_private(path)
+    if token and not token.startswith("PASTE-"):
+        return token
     raise ApiError(
         f"No API token. Set {TOKEN_ENV} or put the token in {path} (mode 0600). "
         "See README.md, 'API token'."

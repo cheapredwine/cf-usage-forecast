@@ -1,4 +1,5 @@
 from cf_usage_forecast import cli
+from cf_usage_forecast import client as cli_client
 
 
 def test_demo_writes_report_and_charts(tmp_path):
@@ -121,3 +122,33 @@ def test_output_folder_is_claimed_atomically(tmp_path):
     cli.claim(tmp_path)  # the first run wins
     with pytest.raises(cli.ApiError, match="in use"):
         cli.claim(tmp_path)  # a concurrent second run loses, even past the empty check
+
+
+def test_account_id_from_secrets_file(tmp_path, monkeypatch):
+    import os
+
+    f = tmp_path / "acct"
+    f.write_text("c" * 32 + "\n")
+    os.chmod(f, 0o600)
+    monkeypatch.setattr(cli_client, "ACCOUNT_FILE", f)
+    assert cli.resolve_account(Stub(fail=True), "Named") == ("c" * 32, "Named")
+
+
+def test_malformed_account_id_file_is_rejected(tmp_path, monkeypatch):
+    import os
+
+    import pytest
+
+    f = tmp_path / "acct"
+    f.write_text("not-an-id\n")
+    os.chmod(f, 0o600)
+    monkeypatch.setattr(cli_client, "ACCOUNT_FILE", f)
+    with pytest.raises(cli.ApiError, match="32 lowercase hex"):
+        cli.resolve_account(Stub(fail=True), "Named")
+
+
+def test_listing_denied_without_id_explains_the_fix():
+    import pytest
+
+    with pytest.raises(cli.ApiError, match="secrets/cloudflare-account-id"):
+        cli.resolve_account(Stub(fail=True), "Named")
