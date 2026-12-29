@@ -16,3 +16,6 @@ output/
 secrets/*
 !secrets/README.md
 !secrets/*.example
+
+# macOS Finder metadata
+.DS_Store

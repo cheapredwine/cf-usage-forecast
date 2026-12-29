@@ -19,6 +19,7 @@ def series(
     end: dt.date | None = None,
     seed: int = 1,
 ) -> pd.Series:
+    """A synthetic daily series with known annual growth, weekly cycle, noise and spikes."""
     rng = np.random.default_rng(seed)
     end = end or dt.date.today() - dt.timedelta(days=1)
     idx = pd.date_range(end - dt.timedelta(days=days - 1), end, freq="D")
@@ -39,6 +40,7 @@ def series(
 
 
 def demo_set(end: dt.date | None = None) -> dict[str, pd.Series]:
+    """The four synthetic series used by the `demo` command."""
     return {
         "http_requests": series(365, level=2.0e6, annual_growth=0.40, end=end, seed=1),
         "http_bytes": series(365, level=9.0e10, annual_growth=0.25, end=end, seed=2),

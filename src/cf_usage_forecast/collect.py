@@ -25,6 +25,8 @@ DAY = 86400
 
 @dataclass
 class DatasetStatus:
+    """Outcome for one dataset: read or skipped, with the reason."""
+
     key: str
     node: str
     ok: bool
@@ -34,12 +36,15 @@ class DatasetStatus:
 
 @dataclass
 class Collection:
+    """Everything collected: one daily series per metric, plus per-dataset status."""
+
     series: dict[str, pd.Series]  # metric key -> daily values (DatetimeIndex, UTC dates)
     status: list[DatasetStatus]
     zones: int
 
 
 def _norm(s: str) -> str:
+    """Lowercase a field path and drop separators, for comparing field names."""
     return re.sub(r"[^a-z0-9]", "", s.lower())
 
 
@@ -57,6 +62,7 @@ def field_available(path: str, available: list[str] | None) -> bool:
 
 
 def _settings_query(scope: str, tag: str, node: str) -> str:
+    """GraphQL query for one dataset's limits from the Settings node."""
     sel = "enabled availableFields maxDuration notOlderThan maxPageSize maxNumberOfFields"
     if scope == "account":
         head = f'accounts(filter: {{accountTag: "{tag}"}})'
@@ -98,6 +104,7 @@ def build_query(
 
 
 def _scope_list(data: dict, scope: str) -> list:
+    """The single account or zone object in a GraphQL response (error otherwise)."""
     viewer = data.get("viewer")
     if not isinstance(viewer, dict):
         raise ApiError("response missing viewer")
@@ -109,6 +116,7 @@ def _scope_list(data: dict, scope: str) -> list:
 
 
 def _pluck(row: dict, path: str) -> float:
+    """Read one numeric field (such as sum.requests) from a row, strictly."""
     cur: object = row
     for part in path.split("."):
         if not isinstance(cur, dict) or part not in cur:
@@ -128,6 +136,7 @@ def _pluck(row: dict, path: str) -> float:
 
 
 def _row_date(row: dict, start: dt.date, end: dt.date) -> dt.date:
+    """The row's date, which must be a YYYY-MM-DD inside the requested chunk."""
     dims = row.get("dimensions") if isinstance(row, dict) else None
     raw = dims.get("date") if isinstance(dims, dict) else None
     try:
@@ -143,6 +152,8 @@ def _row_date(row: dict, start: dt.date, end: dt.date) -> dt.date:
 
 @dataclass
 class Window:
+    """The day range to fetch and how to page through it."""
+
     start: dt.date
     end: dt.date
     chunk_days: int
@@ -170,6 +181,7 @@ def plan_window(settings: dict, today: dt.date, max_days: int) -> Window:
 
 
 def _chunks(w: Window):
+    """Split a window into consecutive (start, end) day ranges of chunk_days."""
     cur = w.start
     while cur <= w.end:
         stop = min(cur + dt.timedelta(days=w.chunk_days - 1), w.end)
@@ -213,6 +225,7 @@ def _fetch(
     client: Client, ds: Dataset, tag: str, metrics: list[Metric], w: Window, warnings: list[str]
 ) -> dict[str, pd.Series]:
     # Checked on the final field list (after zones are intersected), not the wish list.
+    """Fetch one dataset for one account or zone and return a daily series per metric."""
     if w.max_fields is not None and len(metrics) + 1 + len(ds.extra_dims) > w.max_fields:
         raise ApiError(f"query needs more fields than maxNumberOfFields ({w.max_fields})")
     acc: dict[str, dict[dt.date, float]] = {m.key: {} for m in metrics}
@@ -249,6 +262,10 @@ def collect(
     max_days: int = 730,
     only: set[str] | None = None,
 ) -> Collection:
+    """Collect every catalog dataset for the account and its zones.
+
+    A dataset that fails is recorded in `status` and skipped; the others still run.
+    """
     if not HEX32.match(account_id):
         raise ApiError("account id must be 32 lowercase hex characters")
     series: dict[str, pd.Series] = {}
@@ -305,6 +322,7 @@ def to_frame(col: Collection) -> pd.DataFrame:
 
 
 def from_frame(df: pd.DataFrame) -> dict[str, pd.Series]:
+    """Rebuild per-metric daily series from the long-format CSV (inverse of to_frame)."""
     for c in ("metric", "date", "value"):
         if c not in df.columns:
             raise ValueError(f"CSV missing column {c}")
