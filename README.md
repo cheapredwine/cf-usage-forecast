@@ -115,12 +115,14 @@ figure has a sampling error of about 7 points.
 | 90 d | 365 d | growth stops at the forecast start | 2 | 0.95 | 1.00 |
 
 Short horizons with spikes run slightly narrow (a spike-free history cannot reveal the
-spike rate); long horizons from short histories run wide, by design. The 90-day rows include the long-horizon hedge; in an earlier measurement without it,
-80% coverage was 0.57 when growth continued. `tests/test_stats.py` keeps a 40-trial
-calibration check (80% band
-must cover 65% to 97%). Real usage has events no model has seen (launches, migrations,
-customer churn): read a 12-month forecast from a few months of data as "where the
-recent trend leads, with honest uncertainty", not a prediction.
+spike rate); long horizons from short histories run wide, by design. The 90-day rows
+include the long-horizon hedge; in an earlier measurement without it, 80% coverage was
+0.57 when growth continued. `tests/test_stats.py` keeps a 40-trial calibration check
+(the 80% band must cover 65% to 97%).
+
+Real usage has events no model has seen (launches, migrations, churn). Read a 12-month
+forecast from a few months of data as "where the recent trend leads, with honest
+uncertainty", not a prediction.
 
 ## Layout
 
