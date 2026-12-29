@@ -13,6 +13,9 @@ routes on `api.cloudflare.com` (`GET /accounts`, `GET /zones`, `POST /graphql` w
 query operations only) and refuses anything else. The account to read comes from the
 configured account ID (see "API token") or `--account-name`; there is no default.
 
+Using an AI agent? Point it at [AGENT_GUIDE.md](./AGENT_GUIDE.md): setup, commands,
+output files and how to read the report, in one file.
+
 ## Quick start
 
 ```bash
