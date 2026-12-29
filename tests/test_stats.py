@@ -133,3 +133,28 @@ def test_long_horizon_hedge_keeps_coverage():
         if fc.models_used != ["seasonal naive"]:
             assert "robust trend" in fc.models_used  # the hedge is present
     assert np.mean(hits) >= 0.7
+
+
+def test_sparse_offline_series_is_not_forecast():
+    # Two observations a year apart must not become a "good" 365-day history.
+    idx = pd.to_datetime(["2025-12-01", "2026-12-01"])
+    fc = stats.forecast("x", pd.Series([1e9, 2e9], index=idx), kind="level", horizon=30)
+    assert fc.tier == "none" and fc.observed_days == 2
+
+
+def test_hedge_is_added_when_cv_prefers_a_damped_model(monkeypatch):
+    s = synth.series(90, level=1e5, annual_growth=0.3, end=END, seed=2)
+    monkeypatch.setattr(
+        stats,
+        "cross_validate",
+        lambda y, observed=None: {
+            "seasonal naive": 1.0,
+            "recent level": 2.0,
+            "damped-trend ETS": 0.5,
+            "robust trend": 3.0,
+        },
+    )
+    fc = stats.forecast("x", s, horizon=365, n_paths=300)
+    assert fc.models_used == ["damped-trend ETS", "robust trend"]
+    fc = stats.forecast("x", s, horizon=60, n_paths=300)  # horizon < history: no hedge
+    assert fc.models_used == ["damped-trend ETS"]

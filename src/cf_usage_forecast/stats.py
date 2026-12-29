@@ -33,6 +33,7 @@ from scipy import stats as sps
 SEASON = 7
 MIN_DAYS = 28  # below this, no forecast: not even four weekly cycles
 MIN_WEEKS = 8  # trend test needs at least this many full weeks
+MIN_OBSERVED_SHARE = 0.8  # a span mostly filled in is not history
 COMBINE_WITHIN = 1.05  # combine models whose CV MASE is within 5% of the best
 LONG_HEDGE = True
 HORIZON = 365
@@ -67,6 +68,7 @@ class Forecast:
     # Quantiles of each path's trailing 7-day mean (rows: p2.5, p10, p50, p90, p97.5), for
     # charts: daily bands swing with the weekday cycle and hide the trend.
     weekly_bands: np.ndarray | None = None
+    observed_days: int = 0
     trailing_total: float | None = None
     trailing_days: int = 0
     tier: str = ""
@@ -318,12 +320,22 @@ def forecast(
     days = len(s)
     y_raw = np.log1p(np.clip(s.to_numpy(), 0, None))
     zero_share = float((s <= 0).mean())
-    tier = tier_for(days)
+    n_obs = int(observed.sum())
+    # Confidence comes from observed days, not the span: filled days carry no information.
+    tier = tier_for(n_obs)
     notes: list[str] = []
+    if n_obs < days:
+        notes.append(f"{n_obs} of {days} days observed; gaps filled with the last value.")
+        if n_obs < MIN_OBSERVED_SHARE * days:
+            tier = "none"
+            notes.append(f"Under {MIN_OBSERVED_SHARE:.0%} of days observed: not forecast.")
     empty = np.array([])
     dates = pd.date_range(s.index[-1] + pd.Timedelta(days=1), periods=horizon, freq="D")
     if tier == "none":
-        notes.append(f"Only {days} days of history; at least {MIN_DAYS} are needed to forecast.")
+        notes.append(
+            f"{n_obs} observed days; at least {MIN_DAYS} (and {MIN_OBSERVED_SHARE:.0%} "
+            "of the span) are needed to forecast."
+        )
         return Forecast(
             metric,
             days,
@@ -339,6 +351,7 @@ def forecast(
             empty,
             empty,
             tier=tier,
+            observed_days=n_obs,
             notes=notes,
         )
     if np.ptp(y_raw) == 0:
@@ -428,6 +441,7 @@ def forecast(
         q[0],
         q[4],
         tier=tier,
+        observed_days=n_obs,
         notes=notes,
         weekly_bands=wb,
     )

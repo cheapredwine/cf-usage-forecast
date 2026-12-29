@@ -143,7 +143,11 @@ def summary_rows(entries: list[Entry], horizon: int) -> list[dict[str, str]]:
         rows.append(
             {
                 "Metric": m.label,
-                "History": f"{fc.history_days} d",
+                "History": (
+                    f"{fc.history_days} d"
+                    if fc.observed_days == fc.history_days
+                    else f"{fc.observed_days} of {fc.history_days} d"
+                ),
                 "Last 28 d avg/day": human(recent, m.unit),
                 "Trend/yr (95% CI)": growth,
                 "Mann-Kendall p": sig,

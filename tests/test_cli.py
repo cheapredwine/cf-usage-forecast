@@ -112,4 +112,12 @@ def test_analyze_keeps_interior_gaps_on_the_calendar(tmp_path):
     pd.DataFrame(rows).to_csv(csv, index=False)
     out = tmp_path / "o"
     assert cli.main(["analyze", str(csv), "--horizon", "30", "--out", str(out)]) == 0
-    assert "| 70 d |" in (out / "report.md").read_text()
+    assert "| 69 of 70 d |" in (out / "report.md").read_text()
+
+
+def test_output_folder_is_claimed_atomically(tmp_path):
+    import pytest
+
+    cli.claim(tmp_path)  # the first run wins
+    with pytest.raises(cli.ApiError, match="in use"):
+        cli.claim(tmp_path)  # a concurrent second run loses, even past the empty check

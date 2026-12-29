@@ -245,8 +245,21 @@ def test_zone_data_outside_common_window_is_never_requested():
     # Zone B keeps a year, but only the 30 days every zone covers are fetched, so a
     # failure in B's older data cannot sink the dataset.
     api = FakeApi({ZONE_A: settings(31, 31), ZONE_B: settings(365, 31)})
-    collect.collect(client_for(api), ACCT, [ZONE_A, ZONE_B], today=TODAY, only={"http"})
-    for q in api.queries:
-        m = re.search(r'date_geq: "([\d-]+)"', q)
-        if m:
-            assert dt.date.fromisoformat(m.group(1)) >= TODAY - dt.timedelta(days=30)
+    c = collect.collect(client_for(api), ACCT, [ZONE_A, ZONE_B], today=TODAY, only={"http"})
+    assert c.status[0].ok
+    starts = [re.search(r'date_geq: "([\d-]+)"', q) for q in api.queries]
+    starts = [dt.date.fromisoformat(m.group(1)) for m in starts if m]
+    assert len(starts) == 2  # one data query per zone
+    assert min(starts) >= TODAY - dt.timedelta(days=30)
+
+
+def test_field_cap_is_checked_after_zone_intersection():
+    # Zone A lists all three HTTP metrics, zone B only requests. The final query is
+    # date + requests = 2 fields, which fits a cap of 2.
+    a = settings(31, 31)
+    a["maxNumberOfFields"] = 2
+    b = settings(31, 31, fields=["dimensions.date", "sum.requests"])
+    api = FakeApi({ZONE_A: a, ZONE_B: b})
+    c = collect.collect(client_for(api), ACCT, [ZONE_A, ZONE_B], today=TODAY, only={"http"})
+    assert c.status[0].ok, c.status[0].detail
+    assert set(c.series) == {"http_requests"}

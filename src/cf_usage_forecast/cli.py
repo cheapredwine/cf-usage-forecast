@@ -32,7 +32,16 @@ def fresh_dir(requested: str | None, default: Path) -> Path:
     if out.exists() and (not out.is_dir() or any(out.iterdir())):
         raise ApiError(f"{out} already exists and is not empty; choose a new --out")
     out.mkdir(parents=True, exist_ok=True)
+    claim(out)
     return out
+
+
+def claim(out: Path) -> None:
+    """Atomic claim: of two runs that both saw the folder empty, only one gets it."""
+    try:
+        os.close(os.open(out / ".claimed", os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600))
+    except FileExistsError:
+        raise ApiError(f"{out} is already in use by another run") from None
 
 
 def _stamp() -> str:

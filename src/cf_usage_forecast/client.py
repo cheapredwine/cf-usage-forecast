@@ -102,6 +102,10 @@ class Client:
         # The whole request surface: two REST lists and GraphQL. Nothing else is callable.
         if (method, url) not in {("GET", "/accounts"), ("GET", "/zones"), ("POST", "/graphql")}:
             raise ApiError(f"refusing {method} {url}: not a read-only route of this tool")
+        if url == "/graphql":
+            q = (kw.get("json") or {}).get("query")
+            if not isinstance(q, str) or not q.lstrip().startswith("query"):
+                raise ApiError("only GraphQL query operations are allowed")
         last: Exception | None = None
         for attempt in range(self._retries + 1):
             try:
@@ -148,7 +152,9 @@ class Client:
             if not _posint(total):
                 raise ApiError(f"GET {path}: result_info has no valid total_pages or total_count")
             if page >= total:
-                if _nonneg(count) and len(out) != count:
+                # Only when pages were derived from total_count (List Accounts); on
+                # endpoints with total_pages, total_count may not match a filtered list.
+                if info.get("total_pages") is None and len(out) != count:
                     raise ApiError(f"GET {path}: got {len(out)} items, expected {count}")
                 return out
             page += 1

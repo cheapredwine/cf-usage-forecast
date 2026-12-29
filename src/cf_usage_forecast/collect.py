@@ -147,6 +147,7 @@ class Window:
     end: dt.date
     chunk_days: int
     limit: int
+    max_fields: int | None = None
 
 
 def plan_window(settings: dict, today: dt.date, max_days: int) -> Window:
@@ -202,15 +203,18 @@ def _prepare(
     dropped = [m.path for m in ds.metrics if m not in metrics]
     if not metrics:
         raise ApiError(f"none of the fields are available ({', '.join(dropped)})")
+    w = plan_window(s, today, max_days)
     cap = s.get("maxNumberOfFields")
-    if isinstance(cap, int) and len(metrics) + 1 + len(ds.extra_dims) > cap:
-        raise ApiError(f"query needs more fields than maxNumberOfFields ({cap})")
-    return plan_window(s, today, max_days), metrics, dropped
+    w.max_fields = cap if isinstance(cap, int) and not isinstance(cap, bool) else None
+    return w, metrics, dropped
 
 
 def _fetch(
     client: Client, ds: Dataset, tag: str, metrics: list[Metric], w: Window, warnings: list[str]
 ) -> dict[str, pd.Series]:
+    # Checked on the final field list (after zones are intersected), not the wish list.
+    if w.max_fields is not None and len(metrics) + 1 + len(ds.extra_dims) > w.max_fields:
+        raise ApiError(f"query needs more fields than maxNumberOfFields ({w.max_fields})")
     acc: dict[str, dict[dt.date, float]] = {m.key: {} for m in metrics}
     for a, b in _chunks(w):
         data, warn = client.graphql(build_query(ds, tag, metrics, a, b, w.limit), {})
@@ -230,8 +234,9 @@ def _fetch(
     for m in metrics:
         ser = pd.Series({pd.Timestamp(k): v for k, v in acc[m.key].items()}, dtype=float)
         ser = ser.reindex(idx)
-        # A day with no row means no activity for a flow; for a level it is unknown.
-        out[m.key] = ser.fillna(0.0) if m.kind == "flow" else ser.interpolate(limit_area="inside")
+        # A day with no row means no activity for a flow; for a level it is unknown and
+        # stays missing (the forecast fills it without using later days, never scores it).
+        out[m.key] = ser.fillna(0.0) if m.kind == "flow" else ser
     return out
 
 
@@ -275,7 +280,7 @@ def collect(
                 dropped = sorted({d for p in prep for d in p[2]})
                 totals: dict[str, pd.Series] = {}
                 for z, (w, _, _) in zip(zone_ids, prep, strict=True):
-                    common = Window(start, end, w.chunk_days, w.limit)
+                    common = Window(start, end, w.chunk_days, w.limit, w.max_fields)
                     for k, v in _fetch(client, ds, z, metrics, common, warnings).items():
                         totals[k] = totals[k] + v if k in totals else v
                 series.update(totals)

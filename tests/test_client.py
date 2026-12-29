@@ -192,3 +192,23 @@ def test_token_path_that_is_a_fifo_is_rejected_without_hanging(tmp_path, monkeyp
     os.mkfifo(f, 0o600)
     with pytest.raises(cl.ApiError, match="regular file"):
         cl.load_token(f)
+
+
+def test_filtered_list_with_total_pages_does_not_require_total_count_match():
+    def h(req):
+        return httpx.Response(
+            200,
+            json={
+                "success": True,
+                "result": [{"id": "z"}],
+                "result_info": {"total_pages": 1, "total_count": 7},
+            },
+        )
+
+    assert len(make(h).zones("0" * 32)) == 1
+
+
+def test_graphql_mutation_refused_at_send_boundary():
+    c = make(lambda req: httpx.Response(200, json={"data": {}}))
+    with pytest.raises(cl.ApiError, match="query"):
+        c._send("POST", "/graphql", json={"query": "mutation { x }"})

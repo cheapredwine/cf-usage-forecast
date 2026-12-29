@@ -29,7 +29,8 @@ make calibrate                                                # validation table
 ```
 
 Every run writes to a new timestamped folder under `output/` (an explicit `--out` must
-be new or empty), so runs never overwrite or delete each other. Output (gitignored, it
+be new or empty, and is claimed atomically), so runs never overwrite, mix or delete
+each other's files. Output (gitignored, it
 contains account data): `report.html` (charts embedded),
 `report.md`, `charts/*.png`, `usage.csv` (raw daily series), `forecast.csv` (daily
 median and 80%/95% bands), `status.json` (per-dataset result).
@@ -109,8 +110,9 @@ Per metric, on log(1 + daily value):
    Mann-Kendall (Kendall tau against time) for significance, Theil-Sen for the
    annualized growth rate and its 95% interval. Neither corrects for autocorrelation
    between weeks, so treat p-values near 0.05 as borderline.
-7. **Confidence tier.** none (< 28 days of history, no forecast), low (< 90), moderate
-   (< 365), good (365 or more). Yearly seasonality is not modeled: that needs two years.
+7. **Confidence tier.** By observed days, not span: none (< 28 observed days, or under
+   80% of the span observed; no forecast), low (< 90), moderate (< 365), good (365 or
+   more). The History column shows observed of span when they differ. Yearly seasonality is not modeled: that needs two years.
 
 ### Validation (synthetic, Dec 29, 2026)
 
