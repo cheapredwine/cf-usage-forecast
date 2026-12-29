@@ -6,6 +6,9 @@ Public Cloudflare API only. **Public** GitHub repo `cheapredwine/cf-usage-foreca
 everything committed is world-readable. MIT license, DISCLAIMER.md and README banner
 (canonical text, keep verbatim). CI: `.github/workflows/verify.yml` runs `make verify`.
 
+To use (not change) the tool, read `AGENT_GUIDE.md`. Keep it in sync when commands,
+options, output files or report columns change.
+
 ## Scope
 
 This is a **demo** (Jason, Dec 29, 2026): readable, documented and honest about
