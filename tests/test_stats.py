@@ -92,7 +92,7 @@ def test_interval_coverage_is_calibrated():
     (60 trials each). The bounds leave room for sampling error over 40 trials.
     """
     rng = np.random.default_rng(11)
-    hits = []
+    hits, hits95 = [], []
     for i in range(40):
         g = rng.uniform(-0.3, 0.6)
         lvl = rng.uniform(1e3, 1e6)
@@ -101,8 +101,10 @@ def test_interval_coverage_is_calibrated():
         fc = stats.forecast("x", hist, horizon=60, n_paths=400, seed=i)
         tot = future.sum()
         hits.append(fc.total_next["p10"] <= tot <= fc.total_next["p90"])
+        hits95.append(fc.total_next["p2.5"] <= tot <= fc.total_next["p97.5"])
     coverage = float(np.mean(hits))
     assert 0.65 <= coverage <= 0.97, coverage
+    assert float(np.mean(hits95)) >= 0.8
 
 
 def test_robust_trend_band_is_narrowest_near_the_data():
@@ -128,4 +130,6 @@ def test_long_horizon_hedge_keeps_coverage():
         )
         fc = stats.forecast("x", full.iloc[:90], horizon=365, n_paths=400, seed=i)
         hits.append(fc.total_next["p10"] <= full.iloc[90:].sum() <= fc.total_next["p90"])
+        if fc.models_used != ["seasonal naive"]:
+            assert "robust trend" in fc.models_used  # the hedge is present
     assert np.mean(hits) >= 0.7

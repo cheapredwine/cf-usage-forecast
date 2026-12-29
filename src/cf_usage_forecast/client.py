@@ -26,7 +26,12 @@ _SECRETISH = (
 )
 
 
+_KNOWN: set[str] = set()  # the live token, registered by Client, redacted verbatim
+
+
 def redact(text: str) -> str:
+    for secret in _KNOWN:
+        text = text.replace(secret, "<redacted>")
     for pat, sub in _SECRETISH:
         text = pat.sub(sub, text)
     return text
@@ -44,7 +49,8 @@ def load_token(path: Path = TOKEN_FILE) -> str:
     if token:
         return token
     try:
-        fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+        # Nonblocking so a FIFO cannot hang the open; no symlinks.
+        fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | getattr(os, "O_NOFOLLOW", 0))
     except FileNotFoundError:
         fd = None
     except OSError as e:
@@ -52,9 +58,14 @@ def load_token(path: Path = TOKEN_FILE) -> str:
     if fd is not None:
         with os.fdopen(fd) as f:  # check the file we actually read, not a second lookup
             st = os.fstat(f.fileno())
+            if not stat.S_ISREG(st.st_mode):
+                raise ApiError(f"{path} is not a regular file")
             if st.st_mode & (stat.S_IRWXG | stat.S_IRWXO) or st.st_uid != os.getuid():
                 raise ApiError(f"{path} must be owned by you with mode 0600; run: chmod 600 {path}")
-            lines = [ln.strip() for ln in f.read().splitlines()]
+            try:
+                lines = [ln.strip() for ln in f.read(4096).splitlines()]
+            except OSError, UnicodeDecodeError:
+                raise ApiError(f"cannot read {path}") from None
         token = next((ln for ln in lines if ln and not ln.startswith("#")), "")
         if token and not token.startswith("PASTE-"):
             return token
@@ -73,6 +84,8 @@ class Client:
         max_retries: int = 3,
         sleep=time.sleep,
     ):
+        if len(token) >= 8:
+            _KNOWN.add(token)
         self._http = httpx.Client(
             base_url=API,
             headers={"Authorization": f"Bearer {token}", "Accept": "application/json"},
@@ -86,7 +99,9 @@ class Client:
         self._http.close()
 
     def _send(self, method: str, url: str, **kw: Any) -> dict:
-        assert method in ("GET", "POST")
+        # The whole request surface: two REST lists and GraphQL. Nothing else is callable.
+        if (method, url) not in {("GET", "/accounts"), ("GET", "/zones"), ("POST", "/graphql")}:
+            raise ApiError(f"refusing {method} {url}: not a read-only route of this tool")
         last: Exception | None = None
         for attempt in range(self._retries + 1):
             try:
@@ -124,12 +139,17 @@ class Client:
             # total_pages is not on every list endpoint (List Accounts documents
             # total_count). Neither present is an error, never "done".
             total = info.get("total_pages")
-            if total is None and info.get("total_count") is not None:
-                per = int(info.get("per_page") or 50)
-                total = max(1, -(-int(info["total_count"]) // per))
-            if total is None:
-                raise ApiError(f"GET {path}: result_info has neither total_pages nor total_count")
+            count = info.get("total_count")
+            if total is None and count is not None:
+                per = info.get("per_page")
+                if not _posint(per) or not _nonneg(count):
+                    raise ApiError(f"GET {path}: invalid total_count or per_page")
+                total = max(1, -(-count // per))
+            if not _posint(total):
+                raise ApiError(f"GET {path}: result_info has no valid total_pages or total_count")
             if page >= total:
+                if _nonneg(count) and len(out) != count:
+                    raise ApiError(f"GET {path}: got {len(out)} items, expected {count}")
                 return out
             page += 1
 
@@ -143,6 +163,8 @@ class Client:
 
     def graphql(self, query: str, variables: dict[str, Any]) -> tuple[dict, list[str]]:
         """Run a query. Returns (data, warnings). Any GraphQL error raises."""
+        if not query.lstrip().startswith("query"):
+            raise ApiError("only GraphQL query operations are allowed")
         body = self._send("POST", "/graphql", json={"query": query, "variables": variables})
         if body.get("errors"):
             raise ApiError(_errors(body))
@@ -158,3 +180,11 @@ class Client:
 def _errors(body: dict) -> str:
     errs = body.get("errors") or []
     return "; ".join(str(e.get("message", e)) if isinstance(e, dict) else str(e) for e in errs)
+
+
+def _posint(v: object) -> bool:
+    return isinstance(v, int) and not isinstance(v, bool) and v > 0
+
+
+def _nonneg(v: object) -> bool:
+    return isinstance(v, int) and not isinstance(v, bool) and v >= 0

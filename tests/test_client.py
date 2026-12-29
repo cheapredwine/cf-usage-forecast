@@ -135,3 +135,60 @@ def test_errors_are_redacted():
         make(h).graphql("query { x }", {})
     assert ident not in str(e.value) and "abc.def" not in str(e.value)
     assert "<id>" in str(e.value)
+
+
+def test_bad_pagination_metadata_is_an_error():
+    def h(req):
+        return httpx.Response(
+            200,
+            json={
+                "success": True,
+                "result": [{"id": "a"}],
+                "result_info": {"total_count": 60, "per_page": -1},
+            },
+        )
+
+    with pytest.raises(cl.ApiError):
+        make(h).accounts()
+
+
+def test_short_list_against_total_count_is_an_error():
+    def h(req):
+        return httpx.Response(
+            200,
+            json={
+                "success": True,
+                "result": [{"id": "a"}],
+                "result_info": {"total_count": 5, "per_page": 50},
+            },
+        )
+
+    with pytest.raises(cl.ApiError, match="expected 5"):
+        make(h).accounts()
+
+
+def test_bare_token_echoed_by_api_is_redacted():
+    def h(req):
+        return httpx.Response(
+            200, json={"data": None, "errors": [{"message": "token secret-token-value is invalid"}]}
+        )
+
+    with pytest.raises(cl.ApiError) as e:
+        make(h).graphql("query { x }", {})
+    assert "secret-token-value" not in str(e.value)
+
+
+def test_client_refuses_other_routes_and_mutations():
+    c = make(lambda req: httpx.Response(200, json={}))
+    with pytest.raises(cl.ApiError, match="refusing"):
+        c._send("GET", "/user/tokens")
+    with pytest.raises(cl.ApiError, match="query"):
+        c.graphql("mutation { x }", {})
+
+
+def test_token_path_that_is_a_fifo_is_rejected_without_hanging(tmp_path, monkeypatch):
+    monkeypatch.delenv(cl.TOKEN_ENV, raising=False)
+    f = tmp_path / "fifo"
+    os.mkfifo(f, 0o600)
+    with pytest.raises(cl.ApiError, match="regular file"):
+        cl.load_token(f)

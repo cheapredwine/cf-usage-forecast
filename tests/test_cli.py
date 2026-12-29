@@ -69,8 +69,9 @@ def test_mixed_history_at_custom_horizon_labels_and_does_not_crash(tmp_path):
         rows += [{"metric": k, "date": d.date(), "value": v} for d, v in s.items()]
     csv = tmp_path / "usage.csv"
     pd.DataFrame(rows).to_csv(csv, index=False)
-    assert cli.main(["analyze", str(csv), "--horizon", "180"]) == 0
-    md = (tmp_path / "report.md").read_text()
+    out = tmp_path / "o"
+    assert cli.main(["analyze", str(csv), "--horizon", "180", "--out", str(out)]) == 0
+    md = (out / "report.md").read_text()
     assert "Next 180 d" in md and "Next 365 d" not in md
 
 
@@ -87,9 +88,28 @@ def test_unknown_csv_metric_cannot_write_outside_out(tmp_path):
     assert not list(tmp_path.rglob("escape*"))
 
 
-def test_rerun_removes_stale_artifacts(tmp_path):
+def test_rerun_into_used_folder_is_refused_and_touches_nothing(tmp_path):
+    # Each run owns a fresh folder; an earlier run's files (or anyone else's) are
+    # never deleted or mixed with a new run.
     assert cli.main(["demo", "--out", str(tmp_path), "--horizon", "30"]) == 0
-    stale = tmp_path / "charts" / "old_metric.png"
-    stale.write_bytes(b"x")
-    assert cli.main(["demo", "--out", str(tmp_path), "--horizon", "30"]) == 0
-    assert not stale.exists()
+    keep = tmp_path / "charts" / "someone_elses.png"
+    keep.write_bytes(b"x")
+    before = sorted(p.name for p in tmp_path.rglob("*"))
+    assert cli.main(["demo", "--out", str(tmp_path), "--horizon", "30"]) == 2
+    assert sorted(p.name for p in tmp_path.rglob("*")) == before and keep.exists()
+
+
+def test_analyze_keeps_interior_gaps_on_the_calendar(tmp_path):
+    import pandas as pd
+
+    idx = pd.date_range("2026-09-01", periods=70, freq="D")
+    rows = [
+        {"metric": "r2_stored_bytes", "date": d.date(), "value": 1e9 + i * 1e6}
+        for i, d in enumerate(idx)
+        if i != 30  # one interior day missing
+    ]
+    csv = tmp_path / "usage.csv"
+    pd.DataFrame(rows).to_csv(csv, index=False)
+    out = tmp_path / "o"
+    assert cli.main(["analyze", str(csv), "--horizon", "30", "--out", str(out)]) == 0
+    assert "| 70 d |" in (out / "report.md").read_text()

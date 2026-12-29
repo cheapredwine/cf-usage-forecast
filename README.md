@@ -4,16 +4,17 @@ Pulls a Cloudflare account's daily usage from the GraphQL Analytics API, tests e
 series for a trend, forecasts the next 12 months with prediction intervals, and writes
 a self-contained HTML report (plus Markdown, PNG charts and CSVs).
 
-Local command-line tool (Python 3.14, uv). Read-only: it issues REST `GET`s and GraphQL
-queries to `api.cloudflare.com` and nothing else. Default account: **JSherron Test
+Local command-line tool (Python 3.14, uv). Read-only: the client allows exactly three
+routes on `api.cloudflare.com` (`GET /accounts`, `GET /zones`, `POST /graphql` with
+query operations only) and refuses anything else. Default account: **JSherron Test
 Account**.
 
 ## Quick start
 
 ```bash
 uv sync
-make demo                       # synthetic data, no API calls: output/demo/report.html
-uv run cf-usage-forecast run    # live: needs a token (below); output/<date>/report.html
+make demo                       # synthetic data, no API calls: output/demo-<timestamp>/
+uv run cf-usage-forecast run    # live: needs a token (below); output/<timestamp>/report.html
 ```
 
 Other commands:
@@ -21,12 +22,15 @@ Other commands:
 ```bash
 uv run cf-usage-forecast run --only http workers r2_storage   # some datasets
 uv run cf-usage-forecast run --account-name "Other Account"
-uv run cf-usage-forecast analyze output/2026-12-29/usage.csv  # re-run stats offline
+uv run cf-usage-forecast analyze output/<run>/usage.csv       # re-run stats offline
 uv run cf-usage-forecast run --horizon 180 --max-days 365
 make verify                                                   # lint + tests
+make calibrate                                                # validation table
 ```
 
-Output (gitignored, it contains account data): `report.html` (charts embedded),
+Every run writes to a new timestamped folder under `output/` (an explicit `--out` must
+be new or empty), so runs never overwrite or delete each other. Output (gitignored, it
+contains account data): `report.html` (charts embedded),
 `report.md`, `charts/*.png`, `usage.csv` (raw daily series), `forecast.csv` (daily
 median and 80%/95% bands), `status.json` (per-dataset result).
 
@@ -56,8 +60,9 @@ and CPU time, Durable Objects, KV, R2 operations and storage (the sum of each bu
 daily maximum, labeled as such), D1 rows, AI Gateway requests.
 
 For each dataset the collector first asks the GraphQL **Settings** node what this token
-can read (`enabled`, `availableFields`, `notOlderThan`, `maxDuration`, `maxPageSize`),
-then requests only the fields that exist, over the retention window (one day of margin
+can read (`enabled`, `availableFields`, `notOlderThan`, `maxDuration`, `maxPageSize`,
+`maxNumberOfFields`), then requests only the listed fields (if Settings lists none, it
+requests all and says so in the report), over the retention window (one day of margin
 inside `notOlderThan`, capped by `--max-days`, default 730), in chunks no wider than
 `maxDuration`. Today (partial) is never included. A dataset that is disabled
 or errors is skipped and its exact reason appears in the report; it does not stop the
@@ -65,8 +70,8 @@ others. Guards: a page that reaches the row limit is an error (no silent truncat
 missing, non-numeric, negative or non-finite value, or a row dated outside the request,
 is an error (never read as zero); Settings without `maxPageSize` is an error; error
 text is redacted (tokens and 32-hex IDs) before it is printed or saved; zones with different
-retention are summed only over the range every zone covers (otherwise the zones with
-longer retention would look like growth).
+retention are summed only over the range every zone covers, and only that range is
+requested (otherwise the zones with longer retention would look like growth).
 
 Unverified until the first live run: the node and field names in the catalog come from
 the public docs and were not yet tested against this account. The Settings check and
@@ -128,6 +133,11 @@ spike risk, and one spike more or less moves a 60-day total a lot. Long horizons
 short histories run wide, by design. Without the long-horizon hedge, 80% coverage for
 the 90-day "growth continues" row was 0.57. Tests keep two calibration checks (60-day
 and 365-day totals) and fail if coverage collapses.
+
+Known limits: the seasonal naive model is also the fallback when nothing beats it, and
+its weekly random walk is not calibrated for year-long totals; the report says when it
+was used. Offline CSVs with missing days are put back on a daily calendar and the gaps
+filled with the last observation (never scored in cross-validation).
 
 Real usage has events no model has seen (launches, migrations, churn). Read a 12-month
 forecast from a few months of data as "where the recent trend leads, with honest

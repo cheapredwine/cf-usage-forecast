@@ -57,7 +57,7 @@ def field_available(path: str, available: list[str] | None) -> bool:
 
 
 def _settings_query(scope: str, tag: str, node: str) -> str:
-    sel = "enabled availableFields maxDuration notOlderThan maxPageSize"
+    sel = "enabled availableFields maxDuration notOlderThan maxPageSize maxNumberOfFields"
     if scope == "account":
         head = f'accounts(filter: {{accountTag: "{tag}"}})'
     else:
@@ -103,8 +103,8 @@ def _scope_list(data: dict, scope: str) -> list:
         raise ApiError("response missing viewer")
     key = "accounts" if scope == "account" else "zones"
     items = viewer.get(key)
-    if not isinstance(items, list) or len(items) != 1:
-        raise ApiError(f"expected exactly one {key[:-1]} in response, got {items!r:.80}")
+    if not isinstance(items, list) or len(items) != 1 or not isinstance(items[0], dict):
+        raise ApiError(f"expected exactly one {key[:-1]} object in response")
     return items
 
 
@@ -116,6 +116,8 @@ def _pluck(row: dict, path: str) -> float:
         cur = cur[part]
     if cur is None:
         raise ApiError(f"response field {path} is null")
+    if isinstance(cur, bool):
+        raise ApiError(f"response field {path} is a boolean, not a number")
     try:
         v = float(cur)
     except TypeError, ValueError:
@@ -129,7 +131,9 @@ def _row_date(row: dict, start: dt.date, end: dt.date) -> dt.date:
     dims = row.get("dimensions") if isinstance(row, dict) else None
     raw = dims.get("date") if isinstance(dims, dict) else None
     try:
-        day = dt.date.fromisoformat(str(raw)[:10])
+        if not isinstance(raw, str) or len(raw) != 10:
+            raise ValueError
+        day = dt.date.fromisoformat(raw)
     except ValueError:
         raise ApiError(f"response row has no valid dimensions.date ({raw!r:.40})") from None
     if not start <= day <= end:
@@ -172,17 +176,21 @@ def _chunks(w: Window):
         cur = stop + dt.timedelta(days=1)
 
 
-def _fetch_scope(
+def _prepare(
     client: Client, ds: Dataset, tag: str, today: dt.date, max_days: int, warnings: list[str]
-) -> tuple[Window, list[Metric], dict[str, pd.Series], list[str]]:
+) -> tuple[Window, list[Metric], list[str]]:
+    """Read Settings for one scope: the window, the fields to request, the fields dropped."""
     data, warn = client.graphql(_settings_query(ds.scope, tag, ds.node), {})
     warnings.extend(warn)
-    s = _scope_list(data, ds.scope)[0].get("settings", {}).get(ds.node)
+    settings = _scope_list(data, ds.scope)[0].get("settings")
+    s = settings.get(ds.node) if isinstance(settings, dict) else None
     if not isinstance(s, dict):
         raise ApiError("settings node missing")
     if not s.get("enabled"):
         raise ApiError("not enabled for this token or plan")
     avail = s.get("availableFields")
+    if avail is not None and not isinstance(avail, list):
+        raise ApiError("settings availableFields is not a list")
     for d in ("date", *ds.extra_dims):
         if not field_available(f"dimensions.{d}", avail):
             raise ApiError(f"dimension {d} not available")
@@ -197,7 +205,12 @@ def _fetch_scope(
     cap = s.get("maxNumberOfFields")
     if isinstance(cap, int) and len(metrics) + 1 + len(ds.extra_dims) > cap:
         raise ApiError(f"query needs more fields than maxNumberOfFields ({cap})")
-    w = plan_window(s, today, max_days)
+    return plan_window(s, today, max_days), metrics, dropped
+
+
+def _fetch(
+    client: Client, ds: Dataset, tag: str, metrics: list[Metric], w: Window, warnings: list[str]
+) -> dict[str, pd.Series]:
     acc: dict[str, dict[dt.date, float]] = {m.key: {} for m in metrics}
     for a, b in _chunks(w):
         data, warn = client.graphql(build_query(ds, tag, metrics, a, b, w.limit), {})
@@ -219,7 +232,7 @@ def _fetch_scope(
         ser = ser.reindex(idx)
         # A day with no row means no activity for a flow; for a level it is unknown.
         out[m.key] = ser.fillna(0.0) if m.kind == "flow" else ser.interpolate(limit_area="inside")
-    return w, metrics, out, dropped
+    return out
 
 
 def collect(
@@ -241,30 +254,31 @@ def collect(
         warnings: list[str] = []
         try:
             if ds.scope == "account":
-                w, metrics, out, dropped = _fetch_scope(
-                    client, ds, account_id, today, max_days, warnings
-                )
-                series.update(out)
+                w, metrics, dropped = _prepare(client, ds, account_id, today, max_days, warnings)
+                series.update(_fetch(client, ds, account_id, metrics, w, warnings))
                 detail = f"{w.start} to {w.end}"
             else:
                 if not zone_ids:
                     raise ApiError("no zones in the account")
-                per_zone = []
-                for z in zone_ids:
-                    if not HEX32.match(z):
-                        raise ApiError("zone id is not 32 hex characters")
-                    per_zone.append(_fetch_scope(client, ds, z, today, max_days, warnings))
-                # Zones can have different retention. Summing over a longer range for
-                # some zones would fake growth, so keep only the range every zone covers.
-                start = max(p[0].start for p in per_zone)
-                end = min(p[0].end for p in per_zone)
-                keys = set.intersection(*({m.key for m in p[1]} for p in per_zone))
+                if not all(HEX32.match(z) for z in zone_ids):
+                    raise ApiError("zone id is not 32 hex characters")
+                # Read every zone's Settings first. Zones can have different retention,
+                # and summing a longer range for some would fake growth, so fetch only the
+                # range and fields that every zone covers.
+                prep = [_prepare(client, ds, z, today, max_days, warnings) for z in zone_ids]
+                start = max(p[0].start for p in prep)
+                end = min(p[0].end for p in prep)
+                keys = set.intersection(*({m.key for m in p[1]} for p in prep))
                 if not keys or start > end:
                     raise ApiError("zones share no common metrics or date range")
-                dropped = sorted({d for p in per_zone for d in p[3]})
-                for k in keys:
-                    total = sum(p[2][k].loc[str(start) : str(end)] for p in per_zone)
-                    series[k] = total
+                metrics = [m for m in ds.metrics if m.key in keys]
+                dropped = sorted({d for p in prep for d in p[2]})
+                totals: dict[str, pd.Series] = {}
+                for z, (w, _, _) in zip(zone_ids, prep, strict=True):
+                    common = Window(start, end, w.chunk_days, w.limit)
+                    for k, v in _fetch(client, ds, z, metrics, common, warnings).items():
+                        totals[k] = totals[k] + v if k in totals else v
+                series.update(totals)
                 detail = f"{start} to {end}, {len(zone_ids)} zones"
             if dropped:
                 detail += f"; fields not available: {', '.join(dropped)}"

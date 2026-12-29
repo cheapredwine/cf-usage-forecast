@@ -157,48 +157,36 @@ def summary_rows(entries: list[Entry], horizon: int) -> list[dict[str, str]]:
 
 
 METHOD = """\
-Each metric is a daily series from the GraphQL Analytics API, pulled over the full
-retention window the token can read (from the Settings node), excluding today.
+Daily series from the GraphQL Analytics API over the retention window the token can
+read (one day of margin inside notOlderThan, capped by --max-days), excluding today.
+The project README has the full method and the validation table.
 
-- **Scale.** Models run on log(1 + value), so growth is multiplicative and noise scales
-  with level. Results are transformed back; quantiles survive the transform exactly.
-- **Outliers.** A weekday-aware Hampel filter (7-day centered median plus a per-weekday
-  effect; 3.5 robust standard deviations) flags spikes. They are replaced by the expected
-  value for fitting only, and marked with x on the charts.
-- **Models.** Seasonal naive (weekly random walk, the benchmark); recent level (weekday
-  bootstrap, no trend in the median, plus a zero-centered drift sized by the Theil-Sen
-  slope uncertainty so its bands admit trends the data cannot rule out); ETS with
-  additive errors, damped additive trend and weekly seasonality; robust trend (Theil-Sen
-  slope, weekday profile, one-week block bootstrap of residuals, slope drawn from its
-  95% interval).
-- **Selection.** Rolling-origin cross-validation (up to 4 folds, horizon 7 to 28 days)
-  scores each model by MASE. Models that beat the benchmark and score within 5% of the
-  best one form an equal-weight combination (their simulated paths are pooled). If no
-  model beats the benchmark, the benchmark is used. Cross-validation only looks up to 28
-  days ahead, so when the horizon is longer than the history the robust (undamped) trend
-  is always added to the pool as a hedge between "growth fades" and "growth lasts".
-- **Spikes.** Outlier days are removed for fitting but put back into the simulation as
-  jumps: each future day jumps with the historical outlier rate, by a historical size.
-- **Change vs now.** For flows (requests, bytes), the median forecast total against the
-  current run-rate: the outlier-cleaned mean of the last 28 days times the horizon. For
-  levels (stored bytes), the median at the horizon against the latest value.
-- **Intervals and totals.** 2,000 simulated paths per metric. Bands are path quantiles;
-  the 12-month total is the quantile of path sums, which keeps day-to-day correlation
-  (adding daily quantiles would assume every day lands on the same quantile).
-- **Trend test.** Weekly totals (full weeks only) remove the weekday cycle. Mann-Kendall
-  (Kendall tau against time) tests for a monotonic trend; Theil-Sen gives the annualized
-  growth rate and its 95% interval. Weekly sums still carry some autocorrelation, so
-  treat p-values near 0.05 as borderline.
-- **Confidence.** none (< 28 days), low (< 90), moderate (< 365), good (>= 365 days).
-  Cross-validation only tests short horizons; a 12-month forecast from a few months of
-  data is an extrapolation of the recent trend, damped, not a prediction of events
-  (launches, migrations, attacks) that the data has not seen. Yearly seasonality needs
-  at least two years of history and is not modeled.
+- Scale: models run on log(1 + value); quantiles transform back exactly.
+- Outliers: weekday-aware Hampel filter (7-day median plus weekday effect, 3.5 robust
+  standard deviations). Flagged days are replaced for fitting, marked x on the charts,
+  and return in the simulation as jumps at a Jeffreys estimate of their rate with a
+  bootstrapped size. A history with no spikes gets no jump risk.
+- Models: seasonal naive (benchmark, and the fallback when nothing beats it); recent
+  level with a zero-centered drift sized by the Theil-Sen slope uncertainty; ETS with
+  a damped trend and weekly seasonality (dropped if the fit does not converge); robust
+  trend (Theil-Sen slope pivoted at mid-history, normal slope draws fitted to its 95%
+  interval, one-week block bootstrap of residuals).
+- Selection: rolling-origin cross-validation (up to 4 folds, 7 to 28 days ahead, MASE),
+  with outlier cleaning inside each training fold. Models that beat the benchmark and
+  score within 5% of the best are pooled with equal weight. If the horizon is longer
+  than the history and some model beat the benchmark, the robust trend is added as a
+  hedge, since cross-validation cannot test year-long trend persistence.
+- Intervals: about 2,000 simulated paths split across the pooled models. Totals are
+  quantiles of path sums. Chart bands are quantiles of each path's 7-day mean.
+- Trend test: Mann-Kendall and Theil-Sen on full weekly totals (at least 8), on elapsed
+  time. No autocorrelation correction: treat p-values near 0.05 as borderline.
+- Confidence: none (< 28 days, no forecast), low (< 90), moderate (< 365), good.
+  Forecasts extend the recent trend with its uncertainty; they cannot foresee events
+  the data has not shown.
 """
 
 
 SAFE_KEY = re.compile(r"^[a-z0-9_]{1,64}$")
-ARTIFACTS = ("report.html", "report.md", "forecast.csv")
 
 
 def write(
@@ -216,12 +204,6 @@ def write(
             raise ValueError(f"unsafe metric key {e.metric.key!r}")
     out.mkdir(parents=True, exist_ok=True)
     charts = out / "charts"
-    # A rerun must not embed or leave behind the previous run's charts or forecast.
-    if charts.is_dir():
-        for f in charts.glob("*.png"):
-            f.unlink()
-    for name in ARTIFACTS:
-        (out / name).unlink(missing_ok=True)
     charts.mkdir(exist_ok=True)
     for e in entries:
         chart(e, charts / f"{e.metric.key}.png")

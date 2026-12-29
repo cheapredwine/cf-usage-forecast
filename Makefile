@@ -1,4 +1,4 @@
-.PHONY: verify test lint demo
+.PHONY: verify test lint demo calibrate
 
 verify: lint test
 
@@ -11,3 +11,6 @@ test:
 
 demo:
 	uv run cf-usage-forecast demo
+
+calibrate:
+	uv run python scripts/calibrate.py

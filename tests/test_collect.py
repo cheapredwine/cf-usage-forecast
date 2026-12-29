@@ -216,3 +216,37 @@ def test_settings_without_page_size_is_an_error():
     api = FakeApi({ACCT: s})
     c = collect.collect(client_for(api), ACCT, [], today=TODAY, only={"workers"})
     assert not c.status[0].ok and "maxPageSize" in c.status[0].detail
+
+
+def test_field_cap_from_settings_is_enforced():
+    s = settings(31, 31)
+    s["maxNumberOfFields"] = 2  # workers needs date + 3 metrics
+    api = FakeApi({ACCT: s})
+    c = collect.collect(client_for(api), ACCT, [], today=TODAY, only={"workers"})
+    assert not c.status[0].ok and "maxNumberOfFields" in c.status[0].detail
+    assert "maxNumberOfFields" in api.queries[0]
+
+
+@pytest.mark.parametrize("bad", [True, "2026-12-01junk"])
+def test_booleans_and_junk_dates_are_errors(bad):
+    def poison(row):
+        if isinstance(bad, bool):
+            row["sum"]["requests"] = bad
+        else:
+            row["dimensions"]["date"] = bad
+        return row
+
+    api = FakeApi({ACCT: settings(31, 31)}, row_fn=poison)
+    c = collect.collect(client_for(api), ACCT, [], today=TODAY, only={"workers"})
+    assert not c.status[0].ok
+
+
+def test_zone_data_outside_common_window_is_never_requested():
+    # Zone B keeps a year, but only the 30 days every zone covers are fetched, so a
+    # failure in B's older data cannot sink the dataset.
+    api = FakeApi({ZONE_A: settings(31, 31), ZONE_B: settings(365, 31)})
+    collect.collect(client_for(api), ACCT, [ZONE_A, ZONE_B], today=TODAY, only={"http"})
+    for q in api.queries:
+        m = re.search(r'date_geq: "([\d-]+)"', q)
+        if m:
+            assert dt.date.fromisoformat(m.group(1)) >= TODAY - dt.timedelta(days=30)

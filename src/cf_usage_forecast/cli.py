@@ -25,6 +25,20 @@ def _today() -> dt.date:
     return dt.datetime.now(dt.UTC).date()
 
 
+def fresh_dir(requested: str | None, default: Path) -> Path:
+    """Each run gets its own folder, so a failed or partial run can never mix with, or
+    delete, an earlier run's files. An explicit --out must be new or empty."""
+    out = Path(requested) if requested else default
+    if out.exists() and (not out.is_dir() or any(out.iterdir())):
+        raise ApiError(f"{out} already exists and is not empty; choose a new --out")
+    out.mkdir(parents=True, exist_ok=True)
+    return out
+
+
+def _stamp() -> str:
+    return dt.datetime.now(dt.UTC).strftime("%Y-%m-%dT%H%M%SZ")
+
+
 def analyze(
     series: dict[str, pd.Series],
     out: Path,
@@ -42,8 +56,9 @@ def analyze(
         if m is None:  # only catalog metrics: CSV names never become file paths
             print(f"skipping unknown metric {key[:40]!r}", file=sys.stderr)
             continue
-        s = s.dropna() if m.kind == "level" else s
-        if s.empty or (s == 0).all():
+        # Trim unknown edges only; interior gaps stay as rows so weekdays keep their place.
+        s = s.loc[s.first_valid_index() : s.last_valid_index()] if s.notna().any() else s
+        if s.empty or s.isna().all() or (s.fillna(0) == 0).all():
             continue  # nothing used: nothing to forecast or chart
         fc = stats.forecast(key, s, kind=m.kind, horizon=horizon, seed=seed)
         entries.append(report.Entry(m, s, fc, stats.trend_test(s)))
@@ -71,6 +86,7 @@ def resolve_account(client: Client, name: str) -> tuple[str, str]:
 
 
 def cmd_run(a: argparse.Namespace) -> int:
+    out = fresh_dir(a.out, ROOT / "output" / _stamp())  # before any API call
     client = Client(load_token())
     try:
         acct_id, acct_name = resolve_account(client, a.account_name)
@@ -89,8 +105,6 @@ def cmd_run(a: argparse.Namespace) -> int:
         )
     finally:
         client.close()
-    out = Path(a.out or ROOT / "output" / today.isoformat())
-    out.mkdir(parents=True, exist_ok=True)
     col.to_frame(c).to_csv(out / "usage.csv", index=False)
     (out / "status.json").write_text(json.dumps([asdict(s) for s in c.status], indent=2))
     for s in c.status:
@@ -121,7 +135,7 @@ def cmd_analyze(a: argparse.Namespace) -> int:
         if status_file.exists()
         else []
     )
-    out = Path(a.out or csv.parent)
+    out = fresh_dir(a.out, csv.parent / f"analysis-{_stamp()}")
     html, _ = analyze(
         series,
         out,
@@ -136,7 +150,7 @@ def cmd_analyze(a: argparse.Namespace) -> int:
 
 
 def cmd_demo(a: argparse.Namespace) -> int:
-    out = Path(a.out or ROOT / "output" / "demo")
+    out = fresh_dir(a.out, ROOT / "output" / f"demo-{_stamp()}")
     html, _ = analyze(
         synth.demo_set(),
         out,
@@ -156,7 +170,9 @@ def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(prog="cf-usage-forecast", description=__doc__)
     sub = p.add_subparsers(dest="cmd", required=True)
     common = argparse.ArgumentParser(add_help=False)
-    common.add_argument("--out", help="output folder (default: output/<date>/)")
+    common.add_argument(
+        "--out", help="new or empty output folder (default: a new timestamped folder under output/)"
+    )
     common.add_argument("--horizon", type=int, default=365, help="days to forecast (default 365)")
     common.add_argument("--seed", type=int, default=7, help="random seed for simulation")
 

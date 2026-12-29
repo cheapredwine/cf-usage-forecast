@@ -236,13 +236,18 @@ def mase(actual: np.ndarray, pred: np.ndarray, train: np.ndarray) -> float:
     return float(np.mean(np.abs(actual - pred)) / scale)
 
 
-def cross_validate(y_raw: np.ndarray, folds: int = 4) -> dict[str, float]:
+def cross_validate(
+    y_raw: np.ndarray, folds: int = 4, observed: np.ndarray | None = None
+) -> dict[str, float]:
     """Rolling-origin CV on the log scale. Returns mean MASE per model name.
 
     Outlier cleaning runs inside each training fold (the Hampel window is centered, so
     cleaning the whole series first would let held-out days shape the training data).
-    Holdouts are scored as observed, spikes included.
+    Holdouts are scored as observed, spikes included; imputed (missing) days are not
+    scored.
     """
+    if observed is None:
+        observed = np.ones(len(y_raw), dtype=bool)
     h = int(min(28, max(SEASON, len(y_raw) // 5)))
     scores: dict[str, list[float]] = {m.name: [] for m in MODELS}
     for k in range(folds, 0, -1):
@@ -251,9 +256,13 @@ def cross_validate(y_raw: np.ndarray, folds: int = 4) -> dict[str, float]:
             continue
         train, _ = hampel(y_raw[:cut])
         test = y_raw[cut : cut + h]
+        keep = observed[cut : cut + h]
+        if not keep.any():
+            continue
         for M in MODELS:
             try:
-                scores[M.name].append(mase(test, M(train).point(len(test)), train))
+                pred = M(train).point(len(test))
+                scores[M.name].append(mase(test[keep], pred[keep], train))
             except Exception:  # a model that cannot fit this fold just loses the fold
                 scores[M.name].append(np.inf)
     return {k: float(np.mean(v)) for k, v in scores.items() if v}
@@ -269,7 +278,8 @@ def trend_test(values: pd.Series) -> Trend:
     if len(weekly) < MIN_WEEKS or (weekly <= 0).all():
         return Trend(len(weekly), None, None, None, None, None)
     w = np.log1p(weekly.to_numpy())
-    t = np.arange(len(w))
+    # Elapsed weeks, not positions: a dropped partial week must not compress time.
+    t = ((weekly.index - weekly.index[0]).days / 7).to_numpy(dtype=float)
     slope, _, lo, hi = sps.theilslopes(w, t, 0.95)
     tau, p = sps.kendalltau(t, w)
     g = lambda s: float(np.expm1(s * 52))  # noqa: E731
@@ -299,8 +309,12 @@ def forecast(
     seed: int = 7,
 ) -> Forecast:
     s = s.astype(float).sort_index()
+    s = s.asfreq("D")  # calendar grid: model positions are days, so gaps must be rows
+    observed = s.notna().to_numpy()
     if s.isna().any():
-        s = s.interpolate(limit_direction="both")
+        # Carry the last observation forward: unlike interpolation it uses no later day,
+        # so cross-validation folds stay clean. Imputed days are not scored.
+        s = s.ffill().bfill()
     days = len(s)
     y_raw = np.log1p(np.clip(s.to_numpy(), 0, None))
     zero_share = float((s <= 0).mean())
@@ -346,7 +360,7 @@ def forecast(
             f"the forecast extrapolates {horizon / days:.1f}x the observed span."
         )
 
-    cv = cross_validate(y_raw)
+    cv = cross_validate(y_raw, observed=observed)
     bench = cv.get(SeasonalNaive.name, np.inf)
     beat = {m: cv[m.name] for m in MODELS[1:] if cv.get(m.name, np.inf) < bench}
     best = min(beat.values(), default=np.inf)
