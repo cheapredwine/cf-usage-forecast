@@ -2,7 +2,9 @@
 
 Local Python CLI: Cloudflare GraphQL Analytics usage pull, trend test and 12-month
 forecast with charts. Not a Worker (the Workers to Access default does not apply).
-Public Cloudflare API only, so GitHub hosting is allowed; no remote yet.
+Public Cloudflare API only. **Public** GitHub repo `cheapredwine/cf-usage-forecast`:
+everything committed is world-readable. MIT license, DISCLAIMER.md and README banner
+(canonical text, keep verbatim). CI: `.github/workflows/verify.yml` runs `make verify`.
 
 ## Rules
 
