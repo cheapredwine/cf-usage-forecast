@@ -1,0 +1,32 @@
+AGENTS.md
+  h_5158a477a6231b 9-15
+README.md
+  h_5158a477a6231b 42-74
+TODO.md
+  h_5158a477a6231b 3-8
+src/cf_usage_forecast/catalog.py
+  h_5158a477a6231b 20-21,31-32,137
+src/cf_usage_forecast/cli.py
+  h_5158a477a6231b 25,49,63-67,90-94,118,160,184,202
+src/cf_usage_forecast/client.py
+  h_5158a477a6231b 36,85,100-101,122,127-130,161,192,196,218,224,229
+src/cf_usage_forecast/collect.py
+  h_5158a477a6231b 28-29,39-40,47,65,107,119,139,155-156,184,228,265-268,325
+src/cf_usage_forecast/report.py
+  h_5158a477a6231b 29,45,55-56,64,117,122,225
+src/cf_usage_forecast/stats.py
+  h_5158a477a6231b 50-51,62-63,205-210,219,224,251,256-258,270-271,291,295,310-311,329,334,338-340,354-356,403-405,424,435,468-474,568,579
+src/cf_usage_forecast/synth.py
+  h_5158a477a6231b 22,43
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "30725f85d3ad3c4dd9313a902630820b550e12a0",
+  "prompts": {},
+  "humans": {
+    "h_5158a477a6231b": {
+      "author": "Jason Sherron <jsherron@cloudflare.com>"
+    }
+  }
+}
