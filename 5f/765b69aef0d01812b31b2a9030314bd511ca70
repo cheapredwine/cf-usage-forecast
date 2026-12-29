@@ -1,0 +1,14 @@
+AGENT_GUIDE.md
+  h_5158a477a6231b 48-60,64-66,74,81-83,86-87,91-92,96,102-105,113,118,126-127,155-159
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "5f765b69aef0d01812b31b2a9030314bd511ca70",
+  "prompts": {},
+  "humans": {
+    "h_5158a477a6231b": {
+      "author": "Jason Sherron <jsherron@cloudflare.com>"
+    }
+  }
+}
