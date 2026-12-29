@@ -1,0 +1,91 @@
+README.md
+  s_c0119c265580d4::t_613a7e0a4f9024 1-128
+  s_c0119c265580d4::t_7654cc108bb893 129-131
+tests/test_collect.py
+  s_c0119c265580d4::t_a1a68e64796cde 1-181
+src/cf_usage_forecast/cli.py
+  s_c0119c265580d4::t_11960ad1f31ab2 54-60
+  s_c0119c265580d4::t_6f9eac6c47b167 1-53,61-185
+tests/test_stats.py
+  s_c0119c265580d4::t_1c250e545e894a 1-21,30-37,39-74,76-88,94-95,97,100-104
+  s_c0119c265580d4::t_f88777e612e86a 22-29
+  s_c0119c265580d4::t_aa87fef8a42eb4 38
+  s_c0119c265580d4::t_2555d4620bcef6 75
+  s_c0119c265580d4::t_f6c4c403ca15de 89-93
+  s_c0119c265580d4::t_f258ce2c741fe9 96
+  s_c0119c265580d4::t_241c15f2606c19 98-99
+  s_c0119c265580d4::t_bbd88305e73024 105
+tests/test_client.py
+  s_c0119c265580d4::t_dedc0038f507d9 1-86,98-100
+  s_c0119c265580d4::t_9e8d741e430d20 87-97
+src/cf_usage_forecast/report.py
+  s_c0119c265580d4::t_996bf0a007d73f 15
+  s_c0119c265580d4::t_3e581d86c8d0ba 1-14,16-293
+  s_c0119c265580d4::t_2777188f8ffa98 294-303
+src/cf_usage_forecast/client.py
+  s_c0119c265580d4::t_e6f5fceb1094fc 1-33,37-131
+  s_c0119c265580d4::t_cf50a1e4c61d1c 34-36
+AGENTS.md
+  s_c0119c265580d4::t_5fb4df640093e2 1-27
+src/cf_usage_forecast/catalog.py
+  s_c0119c265580d4::t_1c0efce8826ed9 1-121
+TODO.md
+  s_c0119c265580d4::t_be27580f56d1d3 1-8
+src/cf_usage_forecast/stats.py
+  s_c0119c265580d4::t_7211ba835afc9f 34-35
+  s_c0119c265580d4::t_44c4499a1cb949 36
+  s_c0119c265580d4::t_461e251830e5ed 151-152
+  s_c0119c265580d4::t_3af9053b8e206e 334-342
+  s_c0119c265580d4::t_4e108c1e3f21c1 364-371,374
+  s_c0119c265580d4::t_696c61ba5ac119 15-16
+  s_c0119c265580d4::t_6a0451f5987674 134-138
+  s_c0119c265580d4::t_f4ef60fc255e40 1-8,10-12,17-33,37-74,84,96-133,139-150,153-177,179,185-250,253-330,343-358,361-363,372-373,375-406
+  s_c0119c265580d4::t_566b4f15b8fd13 331-333
+  s_c0119c265580d4::t_044ec1eb85240f 359-360
+  s_c0119c265580d4::t_53eb931330384e 251-252
+  s_c0119c265580d4::t_3546dc1ffdb9f5 178,180-184
+  s_c0119c265580d4::t_d2d10529a98f7a 9,13-14,75-83,85-95,407-418
+pyproject.toml
+  s_c0119c265580d4::t_1fd6edcc604ce1 4-39
+  s_c0119c265580d4::t_ccd8274e8f792b 1-3
+src/cf_usage_forecast/collect.py
+  s_c0119c265580d4::t_feeb7d04e9f4b4 1-268
+tests/test_cli.py
+  s_c0119c265580d4::t_ad0d7722236496 14-45
+  s_c0119c265580d4::t_5beb125d4cafe8 1-13,46-52
+src/cf_usage_forecast/synth.py
+  s_c0119c265580d4::t_2278e9a6410948 18
+  s_c0119c265580d4::t_37fb12611d5fbb 1-17,19-28,30-32,38-47
+  s_c0119c265580d4::t_8e28ea70807784 29
+  s_c0119c265580d4::t_cc11774e613349 33-37
+.gitignore
+  s_c0119c265580d4::t_7bed01b64bfeed 1-18
+.python-version
+  s_c0119c265580d4::t_1179668680d74b 1
+Makefile
+  s_c0119c265580d4::t_01df5d074b5c36 1-13
+secrets/README.md
+  s_c0119c265580d4::t_6894965e4a5b6e 1-7
+secrets/cloudflare-api-token.example
+  s_c0119c265580d4::t_5c12a2400fff5c 1-2
+src/cf_usage_forecast/__init__.py
+  s_c0119c265580d4::t_47203abe8b07c2 1
+uv.lock
+  s_c0119c265580d4::t_2de656907d31eb 1-817
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "6d2ec6c6a40a847198b882c399abbfd723466317",
+  "prompts": {},
+  "sessions": {
+    "s_c0119c265580d4": {
+      "agent_id": {
+        "tool": "opencode",
+        "id": "ses_d3cd92abeffexlRIQLmsNerxNt",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Jason Sherron <jsherron@cloudflare.com>"
+    }
+  }
+}
