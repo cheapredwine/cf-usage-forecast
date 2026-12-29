@@ -50,3 +50,46 @@ def test_horizon_bounds_enforced(capsys):
         assert e.code == 2
     else:
         raise AssertionError("expected argparse error")
+
+
+def test_mixed_history_at_custom_horizon_labels_and_does_not_crash(tmp_path):
+    import datetime as dt
+
+    import pandas as pd
+
+    from cf_usage_forecast import synth
+
+    end = dt.date(2026, 12, 28)
+    series = {  # short metric first, then a forecastable one
+        "kv_operations": synth.series(20, level=1e3, annual_growth=0, end=end),
+        "workers_requests": synth.series(90, level=1e5, annual_growth=0.3, end=end),
+    }
+    rows = []
+    for k, s in series.items():
+        rows += [{"metric": k, "date": d.date(), "value": v} for d, v in s.items()]
+    csv = tmp_path / "usage.csv"
+    pd.DataFrame(rows).to_csv(csv, index=False)
+    assert cli.main(["analyze", str(csv), "--horizon", "180"]) == 0
+    md = (tmp_path / "report.md").read_text()
+    assert "Next 180 d" in md and "Next 365 d" not in md
+
+
+def test_unknown_csv_metric_cannot_write_outside_out(tmp_path):
+    import pandas as pd
+
+    idx = pd.date_range("2026-10-01", periods=60, freq="D")
+    rows = [{"metric": "../../escape", "date": d.date(), "value": 5.0} for d in idx]
+    csv = tmp_path / "usage.csv"
+    pd.DataFrame(rows).to_csv(csv, index=False)
+    out = tmp_path / "out"
+    assert cli.main(["analyze", str(csv), "--out", str(out), "--horizon", "30"]) == 0
+    assert not (tmp_path / "escape.png").exists()
+    assert not list(tmp_path.rglob("escape*"))
+
+
+def test_rerun_removes_stale_artifacts(tmp_path):
+    assert cli.main(["demo", "--out", str(tmp_path), "--horizon", "30"]) == 0
+    stale = tmp_path / "charts" / "old_metric.png"
+    stale.write_bytes(b"x")
+    assert cli.main(["demo", "--out", str(tmp_path), "--horizon", "30"]) == 0
+    assert not stale.exists()

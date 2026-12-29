@@ -98,3 +98,40 @@ def test_token_file_ignores_comments_and_placeholder(tmp_path, monkeypatch):
 def test_env_token_wins(tmp_path, monkeypatch):
     monkeypatch.setenv(cl.TOKEN_ENV, "from-env")
     assert cl.load_token(tmp_path / "missing") == "from-env"
+
+
+def test_accounts_paginates_on_total_count():
+    pages = []
+
+    def h(req):
+        page = int(req.url.params["page"])
+        pages.append(page)
+        res = [{"id": f"x{page}-{i}"} for i in range(50 if page == 1 else 10)]
+        return httpx.Response(
+            200,
+            json={
+                "success": True,
+                "result": res,
+                "result_info": {"total_count": 60, "per_page": 50},
+            },
+        )
+
+    assert len(make(h).accounts()) == 60 and pages == [1, 2]
+
+
+def test_errors_are_redacted():
+    ident = "0123456789abcdef0123456789abcdef"
+
+    def h(req):
+        return httpx.Response(
+            200,
+            json={
+                "data": None,
+                "errors": [{"message": f"no access to account {ident} with Bearer abc.def"}],
+            },
+        )
+
+    with pytest.raises(cl.ApiError) as e:
+        make(h).graphql("query { x }", {})
+    assert ident not in str(e.value) and "abc.def" not in str(e.value)
+    assert "<id>" in str(e.value)

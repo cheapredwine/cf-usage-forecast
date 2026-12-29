@@ -14,7 +14,7 @@ import pandas as pd
 
 from . import collect as col
 from . import report, stats, synth
-from .catalog import CATALOG, Metric, all_metrics
+from .catalog import CATALOG, all_metrics
 from .client import ApiError, Client, load_token
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -38,14 +38,19 @@ def analyze(
     metrics = all_metrics()
     entries = []
     for key, s in series.items():
-        m = metrics.get(key) or Metric(key, key, "", "count")
+        m = metrics.get(key)
+        if m is None:  # only catalog metrics: CSV names never become file paths
+            print(f"skipping unknown metric {key[:40]!r}", file=sys.stderr)
+            continue
         s = s.dropna() if m.kind == "level" else s
         if s.empty or (s == 0).all():
             continue  # nothing used: nothing to forecast or chart
         fc = stats.forecast(key, s, kind=m.kind, horizon=horizon, seed=seed)
         entries.append(report.Entry(m, s, fc, stats.trend_test(s)))
     warnings = sorted({w for st in status for w in st.warnings})
-    return report.write(out, entries, status, title=title, subtitle=subtitle, warnings=warnings)
+    return report.write(
+        out, entries, status, title=title, subtitle=subtitle, warnings=warnings, horizon=horizon
+    )
 
 
 def resolve_account(client: Client, name: str) -> tuple[str, str]:
@@ -90,6 +95,9 @@ def cmd_run(a: argparse.Namespace) -> int:
     (out / "status.json").write_text(json.dumps([asdict(s) for s in c.status], indent=2))
     for s in c.status:
         print(f"  {s.node}: {'ok' if s.ok else 'skipped'}: {s.detail}", file=sys.stderr)
+    if not c.series:
+        print("error: no dataset could be collected; see status.json", file=sys.stderr)
+        return 1
     html, md = analyze(
         c.series,
         out,

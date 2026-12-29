@@ -179,3 +179,40 @@ def test_csv_round_trip():
     c = collect.collect(client_for(api), ACCT, [], today=TODAY, only={"workers"})
     back = collect.from_frame(collect.to_frame(c))
     assert back["workers_requests"].equals(c.series["workers_requests"].asfreq("D"))
+
+
+def test_rows_exactly_at_page_limit_are_an_error():
+    # 10-day chunks with a 10-row cap: a full page may be a cut page.
+    api = FakeApi({ACCT: settings(31, 10, page=10)})
+    c = collect.collect(client_for(api), ACCT, [], today=TODAY, only={"workers"})
+    assert not c.status[0].ok and "page limit" in c.status[0].detail
+
+
+@pytest.mark.parametrize("bad", ["NaN", -1, "x", None])
+def test_non_finite_or_negative_values_are_errors(bad):
+    def poison(row):
+        row["sum"]["requests"] = bad
+        return row
+
+    api = FakeApi({ACCT: settings(31, 31)}, row_fn=poison)
+    c = collect.collect(client_for(api), ACCT, [], today=TODAY, only={"workers"})
+    assert not c.status[0].ok and "sum.requests" in c.status[0].detail
+
+
+@pytest.mark.parametrize("date", ["2020-01-01", None, "garbage"])
+def test_bad_or_out_of_range_dates_are_errors(date):
+    def redate(row):
+        row["dimensions"]["date"] = date
+        return row
+
+    api = FakeApi({ACCT: settings(31, 31)}, row_fn=redate)
+    c = collect.collect(client_for(api), ACCT, [], today=TODAY, only={"workers"})
+    assert not c.status[0].ok and "date" in c.status[0].detail
+
+
+def test_settings_without_page_size_is_an_error():
+    s = settings(31, 31)
+    del s["maxPageSize"]
+    api = FakeApi({ACCT: s})
+    c = collect.collect(client_for(api), ACCT, [], today=TODAY, only={"workers"})
+    assert not c.status[0].ok and "maxPageSize" in c.status[0].detail

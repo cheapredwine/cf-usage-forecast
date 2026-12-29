@@ -93,8 +93,20 @@ CATALOG: tuple[Dataset, ...] = (
         time_filter="datetime",
         extra_dims=("bucketName",),
         metrics=(
-            Metric("r2_stored_bytes", "R2 stored bytes", "max.payloadSize", "bytes", "level"),
-            Metric("r2_objects", "R2 object count", "max.objectCount", "count", "level"),
+            Metric(
+                "r2_stored_bytes",
+                "R2 stored bytes (sum of per-bucket daily max)",
+                "max.payloadSize",
+                "bytes",
+                "level",
+            ),
+            Metric(
+                "r2_objects",
+                "R2 objects (sum of per-bucket daily max)",
+                "max.objectCount",
+                "count",
+                "level",
+            ),
         ),
     ),
     Dataset(

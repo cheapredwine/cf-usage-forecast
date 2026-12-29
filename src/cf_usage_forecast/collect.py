@@ -116,7 +116,25 @@ def _pluck(row: dict, path: str) -> float:
         cur = cur[part]
     if cur is None:
         raise ApiError(f"response field {path} is null")
-    return float(cur)
+    try:
+        v = float(cur)
+    except TypeError, ValueError:
+        raise ApiError(f"response field {path} is not a number") from None
+    if not math.isfinite(v) or v < 0:
+        raise ApiError(f"response field {path} is {v}, expected a finite value >= 0")
+    return v
+
+
+def _row_date(row: dict, start: dt.date, end: dt.date) -> dt.date:
+    dims = row.get("dimensions") if isinstance(row, dict) else None
+    raw = dims.get("date") if isinstance(dims, dict) else None
+    try:
+        day = dt.date.fromisoformat(str(raw)[:10])
+    except ValueError:
+        raise ApiError(f"response row has no valid dimensions.date ({raw!r:.40})") from None
+    if not start <= day <= end:
+        raise ApiError(f"response row dated {day} is outside the requested {start} to {end}")
+    return day
 
 
 @dataclass
@@ -141,8 +159,9 @@ def plan_window(settings: dict, today: dt.date, max_days: int) -> Window:
         raise ApiError(f"maxDuration {settings['maxDuration']}s is under one day")
     if start > end:
         raise ApiError("retention window is shorter than one full day")
-    limit = int(settings.get("maxPageSize") or 10000)
-    return Window(start, end, chunk, limit)
+    if not isinstance(settings.get("maxPageSize"), int) or settings["maxPageSize"] < 1:
+        raise ApiError("settings missing maxPageSize")
+    return Window(start, end, chunk, int(settings["maxPageSize"]))
 
 
 def _chunks(w: Window):
@@ -167,10 +186,17 @@ def _fetch_scope(
     for d in ("date", *ds.extra_dims):
         if not field_available(f"dimensions.{d}", avail):
             raise ApiError(f"dimension {d} not available")
+    if not avail:
+        warnings.append(
+            f"{ds.node}: Settings listed no availableFields; fields were not pre-checked"
+        )
     metrics = [m for m in ds.metrics if field_available(m.path, avail)]
     dropped = [m.path for m in ds.metrics if m not in metrics]
     if not metrics:
         raise ApiError(f"none of the fields are available ({', '.join(dropped)})")
+    cap = s.get("maxNumberOfFields")
+    if isinstance(cap, int) and len(metrics) + 1 + len(ds.extra_dims) > cap:
+        raise ApiError(f"query needs more fields than maxNumberOfFields ({cap})")
     w = plan_window(s, today, max_days)
     acc: dict[str, dict[dt.date, float]] = {m.key: {} for m in metrics}
     for a, b in _chunks(w):
@@ -182,7 +208,7 @@ def _fetch_scope(
         if len(rows) >= w.limit:
             raise ApiError(f"{len(rows)} rows hit the page limit {w.limit}; result would be cut")
         for r in rows:
-            day = dt.date.fromisoformat(str(r.get("dimensions", {}).get("date"))[:10])
+            day = _row_date(r, a, b)
             for m in metrics:
                 # Extra dims (bucketName) are summed: total storage = sum over buckets.
                 acc[m.key][day] = acc[m.key].get(day, 0.0) + _pluck(r, m.path)
@@ -233,6 +259,8 @@ def collect(
                 start = max(p[0].start for p in per_zone)
                 end = min(p[0].end for p in per_zone)
                 keys = set.intersection(*({m.key for m in p[1]} for p in per_zone))
+                if not keys or start > end:
+                    raise ApiError("zones share no common metrics or date range")
                 dropped = sorted({d for p in per_zone for d in p[3]})
                 for k in keys:
                     total = sum(p[2][k].loc[str(start) : str(end)] for p in per_zone)

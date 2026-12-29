@@ -52,16 +52,19 @@ name lookup.
 
 `src/cf_usage_forecast/catalog.py` lists the datasets: HTTP requests and bandwidth
 (`httpRequests1dGroups`, summed over zones), DNS queries, Workers requests, subrequests
-and CPU time, Durable Objects, KV, R2 operations and storage, D1 rows, AI Gateway
-requests.
+and CPU time, Durable Objects, KV, R2 operations and storage (the sum of each bucket's
+daily maximum, labeled as such), D1 rows, AI Gateway requests.
 
 For each dataset the collector first asks the GraphQL **Settings** node what this token
 can read (`enabled`, `availableFields`, `notOlderThan`, `maxDuration`, `maxPageSize`),
-then requests only the fields that exist, over the full retention window, in chunks no
-wider than `maxDuration`. Today (partial) is never included. A dataset that is disabled
+then requests only the fields that exist, over the retention window (one day of margin
+inside `notOlderThan`, capped by `--max-days`, default 730), in chunks no wider than
+`maxDuration`. Today (partial) is never included. A dataset that is disabled
 or errors is skipped and its exact reason appears in the report; it does not stop the
-others. Guards: a page that hits the row limit is an error (no silent truncation); a
-missing field in a response row is an error (never read as zero); zones with different
+others. Guards: a page that reaches the row limit is an error (no silent truncation); a
+missing, non-numeric, negative or non-finite value, or a row dated outside the request,
+is an error (never read as zero); Settings without `maxPageSize` is an error; error
+text is redacted (tokens and 32-hex IDs) before it is printed or saved; zones with different
 retention are summed only over the range every zone covers (otherwise the zones with
 longer retention would look like growth).
 
@@ -80,45 +83,51 @@ Per metric, on log(1 + daily value):
    bootstrap, no trend in the median, plus a zero-centered drift sized by the Theil-Sen
    slope uncertainty). ETS(A, Ad, A): damped additive trend, weekly seasonality,
    bootstrapped residuals (statsmodels). Robust trend: Theil-Sen slope, weekday
-   profile, one-week moving-block bootstrap of residuals, slope drawn from its 95%
-   interval.
+   profile, one-week moving-block bootstrap of residuals, slope drawn from a normal
+   fitted to its 95% interval and pivoted at mid-history (so uncertainty grows with
+   distance from the data).
 3. **Selection.** Rolling-origin cross-validation (up to 4 folds, 7 to 28 days ahead),
-   scored by MASE. Models that beat the benchmark and are within 5% of the best are
+   scored by MASE; outlier cleaning runs inside each training fold, holdouts are scored
+   as observed. An ETS fit that does not converge is dropped. Models that beat the benchmark and are within 5% of the best are
    combined with equal weight (simulated paths pooled). When the horizon is longer than
-   the history, the robust trend is always added as a hedge, because a 28-day
+   the history and some model beat the benchmark, the robust trend is added as a hedge, because a 28-day
    validation cannot tell whether growth lasts a year.
-4. **Spikes.** Outlier days return in the simulation as jumps at the historical rate
-   and size, so intervals allow for the next attack or launch day.
-5. **Intervals and totals.** 2,000 simulated paths. Bands are path quantiles; the
-   12-month total and its interval are quantiles of path sums, which keeps the
-   correlation between days (summing daily quantiles would understate the spread).
+4. **Spikes.** Outlier days return in the simulation as jumps, at a Jeffreys estimate
+   of the historical rate ((k + 0.5) / (n + 1)) and a bootstrapped historical size. A
+   history with no spikes has no sizes to draw from, so it gets no jump risk.
+5. **Intervals and totals.** About 2,000 simulated paths, split evenly across the
+   combined models. Bands are path quantiles; the 12-month total and its interval are
+   quantiles of path sums, which keeps the correlation between days (adding daily
+   quantiles would assume every day lands on the same quantile).
    Charts show bands of each path's 7-day mean.
 6. **Trend test.** Weekly totals (full weeks, at least 8) remove the weekday cycle.
    Mann-Kendall (Kendall tau against time) for significance, Theil-Sen for the
-   annualized growth rate and its 95% interval.
+   annualized growth rate and its 95% interval. Neither corrects for autocorrelation
+   between weeks, so treat p-values near 0.05 as borderline.
 7. **Confidence tier.** none (< 28 days of history, no forecast), low (< 90), moderate
    (< 365), good (365 or more). Yearly seasonality is not modeled: that needs two years.
 
 ### Validation (synthetic, Dec 29, 2026)
 
 Coverage of the forecast-total intervals on generated series with known growth (-30%
-to +80% a year), weekly cycle, noise and random spikes. 40 trials per row, so each
-figure has a sampling error of about 7 points.
+to +80% a year), weekly cycle, noise and independent random spikes. 40 trials per row,
+so each figure has a sampling error of about 7 points. Reproduce with
+`uv run python scripts/calibrate.py`.
 
 | History | Horizon | Scenario | Spikes/yr | 80% band | 95% band |
 | --- | --- | --- | --- | --- | --- |
-| 180 d | 60 d | growth continues | 0 | 0.88 | 0.90 |
-| 180 d | 60 d | growth continues | 2 | 0.65 | 0.80 |
-| 180 d | 60 d | growth continues | 6 | 0.70 | 0.88 |
-| 365 d | 365 d | growth continues | 2 | 0.88 | 1.00 |
+| 180 d | 60 d | growth continues | 0 | 0.78 | 0.90 |
+| 180 d | 60 d | growth continues | 2 | 0.65 | 0.72 |
+| 180 d | 60 d | growth continues | 6 | 0.72 | 0.90 |
+| 365 d | 365 d | growth continues | 2 | 0.88 | 0.97 |
 | 90 d | 365 d | growth continues | 2 | 0.90 | 1.00 |
-| 90 d | 365 d | growth stops at the forecast start | 2 | 0.95 | 1.00 |
+| 90 d | 365 d | growth stops at the forecast start | 2 | 0.93 | 0.97 |
 
-Short horizons with spikes run slightly narrow (a spike-free history cannot reveal the
-spike rate); long horizons from short histories run wide, by design. The 90-day rows
-include the long-horizon hedge; in an earlier measurement without it, 80% coverage was
-0.57 when growth continued. `tests/test_stats.py` keeps a 40-trial calibration check
-(the 80% band must cover 65% to 97%).
+Short horizons with rare spikes run narrow: a history without spikes cannot reveal
+spike risk, and one spike more or less moves a 60-day total a lot. Long horizons from
+short histories run wide, by design. Without the long-horizon hedge, 80% coverage for
+the 90-day "growth continues" row was 0.57. Tests keep two calibration checks (60-day
+and 365-day totals) and fail if coverage collapses.
 
 Real usage has events no model has seen (launches, migrations, churn). Read a 12-month
 forecast from a few months of data as "where the recent trend leads, with honest
@@ -131,3 +140,4 @@ uncertainty", not a prediction.
 - `stats.py`: cleaning, models, cross-validation, simulation, trend test
 - `report.py`: charts and the HTML and Markdown report; `synth.py`: synthetic data
 - `tests/`: offline tests (mock HTTP transport, synthetic series)
+- `scripts/calibrate.py`: reproduces the validation table

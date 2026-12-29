@@ -172,6 +172,8 @@ class DampedETS:
                 seasonal="add",
                 seasonal_periods=SEASON,
             ).fit(disp=False, maxiter=2000)
+        if not self.res.mle_retvals.get("converged", True):
+            raise RuntimeError("ETS fit did not converge")
 
     def point(self, h: int) -> np.ndarray:
         return np.asarray(self.res.forecast(h))
@@ -195,16 +197,21 @@ class RobustTrend:
 
     def __init__(self, y: np.ndarray):
         t = np.arange(len(y))
-        slope, icpt, lo, hi = sps.theilslopes(y, t, 0.95)
-        resid = y - (icpt + slope * t)
+        slope, _, lo, hi = sps.theilslopes(y, t, 0.95)
+        # Pivot the line at the middle of the history, where its level is best known, so
+        # slope uncertainty grows with distance from the data, not from day 0.
+        self.tc = float(np.median(t))
+        self.level = float(np.median(y - slope * (t - self.tc)))
+        resid = y - (self.level + slope * (t - self.tc))
         self.prof = np.array([np.median(resid[t % SEASON == d]) for d in range(SEASON)])
         self.resid = resid - self.prof[t % SEASON]
-        self.slope, self.icpt, self.sd = slope, icpt, (hi - lo) / 3.92
+        # Normal approximation fitted to the Theil-Sen 95% interval.
+        self.slope, self.sd = slope, (hi - lo) / 3.92
         self.n = len(y)
 
     def _det(self, h: int, slope: float) -> np.ndarray:
         t = np.arange(self.n, self.n + h)
-        return self.icpt + slope * t + self.prof[t % SEASON]
+        return self.level + slope * (t - self.tc) + self.prof[t % SEASON]
 
     def point(self, h: int) -> np.ndarray:
         return self._det(h, self.slope)
@@ -229,15 +236,21 @@ def mase(actual: np.ndarray, pred: np.ndarray, train: np.ndarray) -> float:
     return float(np.mean(np.abs(actual - pred)) / scale)
 
 
-def cross_validate(y: np.ndarray, folds: int = 4) -> dict[str, float]:
-    """Rolling-origin CV on the log scale. Returns mean MASE per model name."""
-    h = int(min(28, max(SEASON, len(y) // 5)))
+def cross_validate(y_raw: np.ndarray, folds: int = 4) -> dict[str, float]:
+    """Rolling-origin CV on the log scale. Returns mean MASE per model name.
+
+    Outlier cleaning runs inside each training fold (the Hampel window is centered, so
+    cleaning the whole series first would let held-out days shape the training data).
+    Holdouts are scored as observed, spikes included.
+    """
+    h = int(min(28, max(SEASON, len(y_raw) // 5)))
     scores: dict[str, list[float]] = {m.name: [] for m in MODELS}
     for k in range(folds, 0, -1):
-        cut = len(y) - k * h
+        cut = len(y_raw) - k * h
         if cut < 3 * SEASON:
             continue
-        train, test = y[:cut], y[cut : cut + h]
+        train, _ = hampel(y_raw[:cut])
+        test = y_raw[cut : cut + h]
         for M in MODELS:
             try:
                 scores[M.name].append(mase(test, M(train).point(len(test)), train))
@@ -333,7 +346,7 @@ def forecast(
             f"the forecast extrapolates {horizon / days:.1f}x the observed span."
         )
 
-    cv = cross_validate(y)
+    cv = cross_validate(y_raw)
     bench = cv.get(SeasonalNaive.name, np.inf)
     beat = {m: cv[m.name] for m in MODELS[1:] if cv.get(m.name, np.inf) < bench}
     best = min(beat.values(), default=np.inf)
@@ -374,7 +387,8 @@ def forecast(
     # historical outlier rate, by a size drawn from the historical outlier sizes.
     if out.any():
         jumps = (y_raw - y)[out]
-        hit = rng.random(L.shape) < out.mean()
+        # Jeffreys estimate (k + 0.5) / (n + 1): a few observed spikes is a noisy rate.
+        hit = rng.random(L.shape) < (out.sum() + 0.5) / (len(out) + 1)
         L = L + hit * rng.choice(jumps, size=L.shape)
     # Cap the log path so a runaway simulated path cannot overflow on expm1.
     cap = y.max() + np.log(1e4)

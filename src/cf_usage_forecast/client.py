@@ -7,6 +7,7 @@ api.cloudflare.com. The token is never logged or included in error messages.
 from __future__ import annotations
 
 import os
+import re
 import stat
 import time
 from pathlib import Path
@@ -19,19 +20,41 @@ TOKEN_ENV = "CLOUDFLARE_API_TOKEN"
 TOKEN_FILE = Path(__file__).resolve().parents[2] / "secrets" / "cloudflare-api-token"
 
 
+_SECRETISH = (
+    (re.compile(r"(?i)bearer\s+\S+"), "Bearer <redacted>"),
+    (re.compile(r"\b[0-9a-f]{32}\b"), "<id>"),  # account and zone IDs are sensitive
+)
+
+
+def redact(text: str) -> str:
+    for pat, sub in _SECRETISH:
+        text = pat.sub(sub, text)
+    return text
+
+
 class ApiError(RuntimeError):
-    pass
+    """Every message is redacted: no tokens, no 32-hex account or zone IDs."""
+
+    def __init__(self, msg: str):
+        super().__init__(redact(str(msg)))
 
 
 def load_token(path: Path = TOKEN_FILE) -> str:
     token = os.environ.get(TOKEN_ENV, "").strip()
     if token:
         return token
-    if path.is_file():
-        mode = path.stat().st_mode
-        if mode & (stat.S_IRWXG | stat.S_IRWXO):
-            raise ApiError(f"{path} is readable by other users; run: chmod 600 {path}")
-        lines = [ln.strip() for ln in path.read_text().splitlines()]
+    try:
+        fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+    except FileNotFoundError:
+        fd = None
+    except OSError as e:
+        raise ApiError(f"cannot open {path}: {e.strerror}") from None
+    if fd is not None:
+        with os.fdopen(fd) as f:  # check the file we actually read, not a second lookup
+            st = os.fstat(f.fileno())
+            if st.st_mode & (stat.S_IRWXG | stat.S_IRWXO) or st.st_uid != os.getuid():
+                raise ApiError(f"{path} must be owned by you with mode 0600; run: chmod 600 {path}")
+            lines = [ln.strip() for ln in f.read().splitlines()]
         token = next((ln for ln in lines if ln and not ln.startswith("#")), "")
         if token and not token.startswith("PASTE-"):
             return token
@@ -98,9 +121,14 @@ class Client:
                 raise ApiError(f"GET {path}: response missing result or result_info")
             out.extend(body["result"])
             info = body["result_info"]
+            # total_pages is not on every list endpoint (List Accounts documents
+            # total_count). Neither present is an error, never "done".
             total = info.get("total_pages")
+            if total is None and info.get("total_count") is not None:
+                per = int(info.get("per_page") or 50)
+                total = max(1, -(-int(info["total_count"]) // per))
             if total is None:
-                raise ApiError(f"GET {path}: result_info missing total_pages")
+                raise ApiError(f"GET {path}: result_info has neither total_pages nor total_count")
             if page >= total:
                 return out
             page += 1
@@ -121,7 +149,8 @@ class Client:
         if "data" not in body or body["data"] is None:
             raise ApiError("GraphQL response has no data")
         warnings = [
-            w.get("message", str(w)) for w in (body.get("extensions") or {}).get("warnings") or []
+            redact(w.get("message", str(w)) if isinstance(w, dict) else str(w))
+            for w in (body.get("extensions") or {}).get("warnings") or []
         ]
         return body["data"], warnings
 

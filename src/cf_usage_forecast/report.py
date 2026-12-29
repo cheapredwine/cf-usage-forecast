@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import html
+import re
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -111,7 +112,7 @@ def _img(path: Path) -> str:
     return "data:image/png;base64," + base64.b64encode(path.read_bytes()).decode()
 
 
-def summary_rows(entries: list[Entry]) -> list[dict[str, str]]:
+def summary_rows(entries: list[Entry], horizon: int) -> list[dict[str, str]]:
     rows = []
     for e in entries:
         m, fc, t = e.metric, e.fc, e.trend
@@ -146,7 +147,7 @@ def summary_rows(entries: list[Entry]) -> list[dict[str, str]]:
                 "Last 28 d avg/day": human(recent, m.unit),
                 "Trend/yr (95% CI)": growth,
                 "Mann-Kendall p": sig,
-                f"Next {len(fc.dates) or 365} d, median (80%)": nxt,
+                f"Next {horizon} d, median (80%)": nxt,
                 "Change vs now": vs,
                 "Confidence": fc.tier,
                 "Models": ", ".join(fc.models_used) or "none",
@@ -182,7 +183,8 @@ retention window the token can read (from the Settings node), excluding today.
   current run-rate: the outlier-cleaned mean of the last 28 days times the horizon. For
   levels (stored bytes), the median at the horizon against the latest value.
 - **Intervals and totals.** 2,000 simulated paths per metric. Bands are path quantiles;
-  the 12-month total is the quantile of path sums, which keeps day-to-day correlation.
+  the 12-month total is the quantile of path sums, which keeps day-to-day correlation
+  (adding daily quantiles would assume every day lands on the same quantile).
 - **Trend test.** Weekly totals (full weeks only) remove the weekday cycle. Mann-Kendall
   (Kendall tau against time) tests for a monotonic trend; Theil-Sen gives the annualized
   growth rate and its 95% interval. Weekly sums still carry some autocorrelation, so
@@ -195,6 +197,10 @@ retention window the token can read (from the Settings node), excluding today.
 """
 
 
+SAFE_KEY = re.compile(r"^[a-z0-9_]{1,64}$")
+ARTIFACTS = ("report.html", "report.md", "forecast.csv")
+
+
 def write(
     out: Path,
     entries: list[Entry],
@@ -203,15 +209,25 @@ def write(
     title: str,
     subtitle: str,
     warnings: list[str],
+    horizon: int,
 ) -> tuple[Path, Path]:
+    for e in entries:  # metric keys become file names: never let one leave charts/
+        if not SAFE_KEY.match(e.metric.key):
+            raise ValueError(f"unsafe metric key {e.metric.key!r}")
     out.mkdir(parents=True, exist_ok=True)
     charts = out / "charts"
+    # A rerun must not embed or leave behind the previous run's charts or forecast.
+    if charts.is_dir():
+        for f in charts.glob("*.png"):
+            f.unlink()
+    for name in ARTIFACTS:
+        (out / name).unlink(missing_ok=True)
     charts.mkdir(exist_ok=True)
     for e in entries:
         chart(e, charts / f"{e.metric.key}.png")
     overview(entries, charts / "overview.png")
 
-    rows = summary_rows(entries)
+    rows = summary_rows(entries, horizon)
     cols = list(rows[0].keys()) if rows else []
 
     # Forecast CSV (daily median and bands) for every forecast metric.

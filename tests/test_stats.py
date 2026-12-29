@@ -103,3 +103,29 @@ def test_interval_coverage_is_calibrated():
         hits.append(fc.total_next["p10"] <= tot <= fc.total_next["p90"])
     coverage = float(np.mean(hits))
     assert 0.65 <= coverage <= 0.97, coverage
+
+
+def test_robust_trend_band_is_narrowest_near_the_data():
+    # Regression: slope uncertainty pivoted at day 0 made the band at the forecast
+    # origin as wide as a 2x extrapolation.
+    s = synth.series(180, level=1e5, annual_growth=0.3, end=END, seed=9, spike_rate=0)
+    m = stats.RobustTrend(np.log1p(s.to_numpy()))
+    m.resid = np.zeros_like(m.resid)  # isolate the slope-uncertainty component
+    p = m.paths(180, 4000, np.random.default_rng(0))
+    w = np.percentile(p, 90, axis=0) - np.percentile(p, 10, axis=0)
+    # Pivot at mid-history: width ratio ~ (180-90)/(360-90) = 0.33; a day-0 pivot gives 0.5.
+    assert w[0] / w[-1] < 0.4
+
+
+def test_long_horizon_hedge_keeps_coverage():
+    """90 days of history, 365-day total: the 80% band must not collapse (was 0.57)."""
+    rng = np.random.default_rng(5)
+    hits = []
+    for i in range(20):
+        g = rng.uniform(-0.3, 0.8)
+        full = synth.series(
+            455, level=rng.uniform(1e3, 1e6), annual_growth=g, end=END, seed=300 + i
+        )
+        fc = stats.forecast("x", full.iloc[:90], horizon=365, n_paths=400, seed=i)
+        hits.append(fc.total_next["p10"] <= full.iloc[90:].sum() <= fc.total_next["p90"])
+    assert np.mean(hits) >= 0.7
