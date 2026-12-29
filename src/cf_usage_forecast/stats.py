@@ -32,10 +32,16 @@ from scipy import stats as sps
 
 SEASON = 7
 MIN_DAYS = 28  # below this, no forecast: not even four weekly cycles
-MIN_WEEKS = 8  # trend test needs at least this many full weeks
+MIN_WEEKS = 13  # trend test needs a quarter of full weeks: annualizing less is noise
 MIN_OBSERVED_SHARE = 0.8  # a span mostly filled in is not history
 COMBINE_WITHIN = 1.05  # combine models whose CV MASE is within 5% of the best
 LONG_HEDGE = True
+HEDGE_WITHIN = 1.25  # the long-horizon trend hedge must score within 25% of the best
+MIN_SEGMENT = 21  # shortest level regime the shift detector will split off
+SHIFT_MIN = 1.0  # smallest level shift that counts, in log units (a factor of e, ~2.7x)
+CAP_FACTOR = 10.0  # simulated days are capped at this multiple of the highest observed day
+MAX_CAPPED = 0.05  # a model with more of its simulated days at the cap is dropped
+LOCAL_STEP_MARGIN = 0.35  # around a break, line+step must leave < 35% of a line's error
 HORIZON = 365
 
 
@@ -69,6 +75,7 @@ class Forecast:
     # charts: daily bands swing with the weekday cycle and hide the trend.
     weekly_bands: np.ndarray | None = None
     observed_days: int = 0
+    fit_start: pd.Timestamp | None = None  # first day of the modeled level regime
     trailing_total: float | None = None
     trailing_days: int = 0
     tier: str = ""
@@ -99,6 +106,91 @@ def hampel(y: np.ndarray, k: float = 3.5) -> tuple[np.ndarray, np.ndarray]:
     out = np.abs(z.to_numpy()) > k * np.where(scale > 0, scale, 1e-9)
     cleaned = np.where(out, (level + effect).to_numpy(), y)
     return cleaned, out
+
+
+def _weekly_median(y: np.ndarray) -> np.ndarray:
+    """Centered 7-day rolling median over complete weeks only; the first and last three
+    days take the nearest complete week. Partial edge windows would read an ordinary
+    weekly on/off cycle as a level change."""
+    z = pd.Series(y).rolling(SEASON, center=True, min_periods=SEASON).median()
+    return z.bfill().ffill().to_numpy()
+
+
+def _is_step(z: np.ndarray, k: int, threshold: float) -> bool:
+    """Is there a real step at k? Within MIN_SEGMENT days either side of k, fit
+    z = a + b*t + c*[t >= k] (a line plus a step). The step c, measured with the local
+    trend removed, must reach `threshold`, and adding it must clearly reduce the error
+    of the line alone. On a ramp c is near zero; against an opposing slope the jump is
+    still measured in full, which comparing the two sides' means would understate."""
+    a, b = max(0, k - MIN_SEGMENT), min(len(z), k + MIN_SEGMENT)
+    w = z[a:b]
+    t = np.arange(len(w), dtype=float)
+    line = np.column_stack([np.ones_like(t), t])
+    full = np.column_stack([line, (t >= k - a).astype(float)])
+    coef, *_ = np.linalg.lstsq(full, w, rcond=None)
+    if abs(coef[2]) < threshold:
+        return False
+    sse_step = float(((w - full @ coef) ** 2).sum())
+    lc, *_ = np.linalg.lstsq(line, w, rcond=None)
+    sse_line = float(((w - line @ lc) ** 2).sum())
+    # A real step leaves a line many times the error of line-plus-step; on a smooth
+    # ramp the two are close and noise decides, so demand a clear margin.
+    return sse_step < LOCAL_STEP_MARGIN * sse_line
+
+
+def last_regime_start(y: np.ndarray) -> int:
+    """Index where the current level regime begins (0 if no level shift).
+
+    Usage often jumps between levels (a demo starts, a test ends, traffic moves) rather
+    than trending. A trend model fitted across such a jump extrapolates the jump as
+    growth. Binary segmentation on the weekly rolling median (robust to single spikes
+    and to the weekday cycle): try split points (both sides MIN_SEGMENT days or more) in
+    order of how well two means separate the segment, and take the first that _is_step
+    accepts, a local line-plus-step fit with a step of at least SHIFT_MIN log units and
+    3 robust noise SDs. Judging the step locally keeps a steady ramp from being cut into
+    steps, finds staircases (where one line can beat any single split overall) and
+    jumps against a slope (which can hide them from whole-segment means). Then keep
+    looking inside the later part.
+    """
+    if len(y) < 2 * MIN_SEGMENT:
+        return 0
+    z = _weekly_median(y)
+    r = y - z
+    noise = 1.4826 * float(np.median(np.abs(r - np.median(r))))
+    threshold = max(SHIFT_MIN, 3 * noise)
+    start = 0
+    while len(z) - start >= 2 * MIN_SEGMENT:
+        seg = z[start:]
+        n = len(seg)
+        c = np.cumsum(seg)
+        k = np.arange(MIN_SEGMENT, n - MIN_SEGMENT + 1)
+        m1 = c[k - 1] / k
+        m2 = (c[-1] - c[k - 1]) / (n - k)
+        gain = k * (n - k) / n * (m1 - m2) ** 2
+        # Try splits in order of how well two means separate the segment, and take the
+        # first that is a real step by the local test, which measures the step with the
+        # local trend removed. No gate on the raw whole-segment gap: a slope against the
+        # jump can shrink that gap below the threshold for every split, and the order
+        # only decides which real step is taken first.
+        found = None
+        for i in np.argsort(gain)[::-1]:
+            if _is_step(seg, int(k[i]), threshold):
+                found = int(k[i])
+                break
+        if found is None:
+            break
+        start += found
+    return start
+
+
+def fit_window(y_raw: np.ndarray) -> tuple[int, int]:
+    """(start of the modeled window, detected shift or 0). The window is the current
+    regime, widened to MIN_DAYS when the shift is more recent than that."""
+    detected = last_regime_start(y_raw)
+    start = detected
+    if detected and len(y_raw) - detected < MIN_DAYS:
+        start = max(0, len(y_raw) - MIN_DAYS)
+    return start, detected
 
 
 # ---------------------------------------------------------------- models
@@ -244,7 +336,8 @@ def cross_validate(
     """Rolling-origin CV on the log scale. Returns mean MASE per model name.
 
     Outlier cleaning runs inside each training fold (the Hampel window is centered, so
-    cleaning the whole series first would let held-out days shape the training data).
+    cleaning the whole series first would let held-out days shape the training data),
+    and so does level-shift detection, which picks each fold's training window.
     Holdouts are scored as observed, spikes included; imputed (missing) days are not
     scored.
     """
@@ -256,7 +349,10 @@ def cross_validate(
         cut = len(y_raw) - k * h
         if cut < 3 * SEASON:
             continue
-        train, _ = hampel(y_raw[:cut])
+        # Regime detection sees only the training prefix: choosing the window with the
+        # full series would let held-out days decide which rows train the model.
+        prefix = y_raw[:cut]
+        train, _ = hampel(prefix[fit_window(prefix)[0] :])
         test = y_raw[cut : cut + h]
         keep = observed[cut : cut + h]
         if not keep.any():
@@ -276,7 +372,7 @@ def cross_validate(
 def trend_test(values: pd.Series) -> Trend:
     weekly = values.resample("W-SUN").agg(["sum", "count"])
     weekly = weekly[weekly["count"] == 7]["sum"]  # full weeks only
-    # Under 8 weekly points the slope interval is too wide to say anything.
+    # Under a quarter of weekly points, an annualized slope says nothing useful.
     if len(weekly) < MIN_WEEKS or (weekly <= 0).all():
         return Trend(len(weekly), None, None, None, None, None)
     w = np.log1p(weekly.to_numpy())
@@ -301,6 +397,30 @@ def tier_for(days: int) -> str:
     return "good"
 
 
+def _no_forecast(metric, s, days, zero_share, n_obs, start, notes, horizon, out, y, cv=None):
+    dates = pd.date_range(s.index[-1] + pd.Timedelta(days=1), periods=horizon, freq="D")
+    empty = np.array([])
+    return Forecast(
+        metric,
+        days,
+        zero_share,
+        pd.Series(out, index=s.index),
+        pd.Series(np.expm1(y), index=s.index),
+        [],
+        cv or {},
+        dates[:0],
+        empty,
+        empty,
+        empty,
+        empty,
+        empty,
+        tier="none",
+        observed_days=n_obs,
+        fit_start=s.index[start],
+        notes=notes,
+    )
+
+
 def forecast(
     metric: str,
     s: pd.Series,
@@ -321,56 +441,54 @@ def forecast(
     y_raw = np.log1p(np.clip(s.to_numpy(), 0, None))
     zero_share = float((s <= 0).mean())
     n_obs = int(observed.sum())
-    # Confidence comes from observed days, not the span: filled days carry no information.
-    tier = tier_for(n_obs)
     notes: list[str] = []
     if n_obs < days:
         notes.append(f"{n_obs} of {days} days observed; gaps filled with the last value.")
-        if n_obs < MIN_OBSERVED_SHARE * days:
-            tier = "none"
-            notes.append(f"Under {MIN_OBSERVED_SHARE:.0%} of days observed: not forecast.")
-    empty = np.array([])
-    dates = pd.date_range(s.index[-1] + pd.Timedelta(days=1), periods=horizon, freq="D")
-    if tier == "none":
+    y, out = hampel(y_raw)  # whole history: chart flags and the overview index
+
+    start, detected = (0, 0) if days < MIN_DAYS else fit_window(y_raw)
+    if detected:
+        notes.append(f"Level shift detected on {s.index[detected].date()}.")
+        if start != detected:
+            notes.append(
+                f"The shift is under {MIN_DAYS} days old; the forecast uses the "
+                f"last {MIN_DAYS} days and may lag the change."
+            )
+    fit_days = days - start
+    fit_obs = int(observed[start:].sum())
+    if start:
         notes.append(
-            f"{n_obs} observed days; at least {MIN_DAYS} (and {MIN_OBSERVED_SHARE:.0%} "
-            "of the span) are needed to forecast."
+            f"Only data since {s.index[start].date()} ({fit_days} days) is used "
+            "to forecast and to test the trend."
         )
-        return Forecast(
-            metric,
-            days,
-            zero_share,
-            pd.Series(False, index=s.index),
-            s,
-            [],
-            {},
-            dates[:0],
-            empty,
-            empty,
-            empty,
-            empty,
-            empty,
-            tier=tier,
-            observed_days=n_obs,
-            notes=notes,
+    # Coverage gates apply to the window actually modeled, not the whole history.
+    tier = tier_for(fit_obs)
+    if tier == "none" or fit_obs < MIN_OBSERVED_SHARE * fit_days:
+        notes.append(
+            f"{fit_obs} observed days in the modeled window; at least {MIN_DAYS} "
+            f"(and {MIN_OBSERVED_SHARE:.0%} of the window) are needed to forecast."
         )
-    if np.ptp(y_raw) == 0:
+        return _no_forecast(metric, s, days, zero_share, n_obs, start, notes, horizon, out, y)
+    if np.ptp(y_raw[start:]) == 0:
         notes.append("Series is constant; forecast repeats it.")
-    y, out = hampel(y_raw)
+    yr = y_raw[start:]
+    y_fit, out_fit = hampel(yr)
     if out.any():
         notes.append(
-            f"{int(out.sum())} outlier day(s) removed for fitting and modeled as jumps "
-            "(Hampel, k=3.5)."
+            f"{int(out.sum())} outlier day(s) flagged on the chart (Hampel, k=3.5); "
+            f"{int(out_fit.sum())} in the modeled window are removed for fitting and "
+            "simulated as jumps."
         )
     if zero_share > 0.3:
         notes.append(
             f"{zero_share:.0%} of days are zero (intermittent use); "
             "treat the forecast as a rough rate, not a daily prediction."
         )
-    if days < 365:
+    if fit_days < 365:
         notes.append(
-            "Less than a year of history: yearly seasonality cannot be estimated, and "
-            f"the forecast extrapolates {horizon / days:.1f}x the observed span."
+            "Less than a year of modeled history: yearly seasonality cannot be "
+            f"estimated, and the forecast extrapolates {horizon / fit_days:.1f}x "
+            "that span."
         )
 
     cv = cross_validate(y_raw, observed=observed)
@@ -379,53 +497,91 @@ def forecast(
     best = min(beat.values(), default=np.inf)
     chosen = [m for m, v in beat.items() if v <= best * COMBINE_WITHIN]
     # CV checks at most 28 days ahead, so it cannot tell a damped trend from a lasting
-    # one over a year. When the horizon is longer than the history, hedge by always
-    # pooling the undamped robust trend (its slope uncertainty widens the bands).
-    if chosen and horizon > days and RobustTrend not in chosen and LONG_HEDGE:
+    # one over a year. When the horizon is longer than the modeled window and the robust
+    # trend is competitive, pool it as a hedge (its slope uncertainty widens the bands).
+    rt_ok = cv.get(RobustTrend.name, np.inf) <= HEDGE_WITHIN * best
+    if chosen and horizon > fit_days and RobustTrend not in chosen and LONG_HEDGE and rt_ok:
         chosen.append(RobustTrend)
         notes.append(
             "Horizon exceeds history: robust trend added to the combination as a "
             "hedge, because cross-validation cannot test year-long trend persistence."
         )
     if not chosen:
-        chosen = [SeasonalNaive]
-        notes.append("No model beat the seasonal naive benchmark in cross-validation.")
+        # The weekly random walk is a fair short-range benchmark, but simulated a year
+        # ahead it compounds every historical swing. Fall back to the recent level.
+        chosen = [BootstrapMean]
+        notes.append(
+            "No model beat the seasonal naive benchmark in cross-validation; "
+            "the forecast falls back to the recent level (no trend)."
+        )
+
     rng = np.random.default_rng(seed)
+    # Guardrail, in usage units: no simulated day above CAP_FACTOR x the highest day in
+    # the modeled window. Checked on each model's final paths, spikes included.
+    cap = float(np.log1p(CAP_FACTOR * np.expm1(yr.max())))
+    jump_rate = (out_fit.sum() + 0.5) / (len(out_fit) + 1) if out_fit.any() else 0.0
+    jumps = (yr - y_fit)[out_fit]
+
+    def simulate(M, n):
+        p = M(y_fit).paths(horizon, n, rng)
+        # Outliers were removed for fitting, but spikes (attacks, launches, batch jobs)
+        # will happen again: each future day jumps with the Jeffreys estimate of the
+        # historical rate, (k + 0.5) / (n + 1), by a size drawn from historical spikes.
+        if jump_rate:
+            hit = rng.random(p.shape) < jump_rate
+            p = p + hit * rng.choice(jumps, size=p.shape)
+        return p
+
+    def accept(M, p):
+        if not np.isfinite(p).all():
+            notes.append(f"{M.name} produced non-finite paths; left out.")
+            return False
+        over = float(np.mean(p > cap))
+        if over > MAX_CAPPED:
+            # The model runs past anything the data supports: extrapolation, not evidence.
+            notes.append(
+                f"{M.name} left out: {over:.0%} of its simulated days exceeded "
+                f"{CAP_FACTOR:.0f}x the highest observed day."
+            )
+            return False
+        return True
+
     per = n_paths // len(chosen)
-    paths = []
-    used = []
+    paths, used = [], []
     for M in chosen:
         try:
-            p = M(y).paths(horizon, per, rng)
+            p = simulate(M, per)
         except Exception as e:  # noqa: BLE001 - report and continue with the others
             notes.append(f"{M.name} failed to simulate ({type(e).__name__}); left out.")
             continue
-        if np.isfinite(p).all():
+        if accept(M, p):
             paths.append(p)
             used.append(M.name)
-        else:
-            notes.append(f"{M.name} produced non-finite paths; left out.")
+    if not paths and BootstrapMean not in chosen:
+        notes.append("Every selected model was left out; trying the recent level.")
+        try:
+            p = simulate(BootstrapMean, n_paths)
+            if accept(BootstrapMean, p):
+                paths, used = [p], [BootstrapMean.name]
+        except Exception as e:  # noqa: BLE001
+            notes.append(f"recent level failed to simulate ({type(e).__name__}).")
     if not paths:
-        p = SeasonalNaive(y).paths(horizon, n_paths, rng)
-        paths, used = [p], [SeasonalNaive.name]
+        notes.append("No model produced a forecast within the guardrails: not forecast.")
+        return _no_forecast(metric, s, days, zero_share, n_obs, start, notes, horizon, out, y, cv)
     L = np.vstack(paths)
-    # Outliers were removed for fitting, but spikes (attacks, launches, batch jobs) will
-    # happen again. Add them back as a jump process: each future day jumps with the
-    # historical outlier rate, by a size drawn from the historical outlier sizes.
-    if out.any():
-        jumps = (y_raw - y)[out]
-        # Jeffreys estimate (k + 0.5) / (n + 1): a few observed spikes is a noisy rate.
-        hit = rng.random(L.shape) < (out.sum() + 0.5) / (len(out) + 1)
-        L = L + hit * rng.choice(jumps, size=L.shape)
-    # Cap the log path so a runaway simulated path cannot overflow on expm1.
-    cap = y.max() + np.log(1e4)
-    P = np.expm1(np.clip(L, None, cap))
-    P = np.clip(P, 0, None)
+    capped = float(np.mean(cap < L))
+    if capped > 0.01:
+        notes.append(
+            f"{capped:.1%} of simulated days hit the cap ({CAP_FACTOR:.0f}x the "
+            "highest observed day): the upper range is unreliable."
+        )
+    P = np.clip(np.expm1(np.clip(L, None, cap)), 0, None)
     q = np.percentile(P, [2.5, 10, 50, 90, 97.5], axis=0)
     # Prepend the last 6 observed days so the first forecast weeks are full 7-day means.
     tail = np.tile(s.to_numpy()[-(SEASON - 1) :], (P.shape[0], 1))
     roll = pd.DataFrame(np.hstack([tail, P]).T).rolling(SEASON).mean().to_numpy()[SEASON - 1 :]
     wb = np.percentile(roll, [2.5, 10, 50, 90, 97.5], axis=1)
+    dates = pd.date_range(s.index[-1] + pd.Timedelta(days=1), periods=horizon, freq="D")
     fc = Forecast(
         metric,
         days,
@@ -442,6 +598,7 @@ def forecast(
         q[4],
         tier=tier,
         observed_days=n_obs,
+        fit_start=s.index[start],
         notes=notes,
         weekly_bands=wb,
     )

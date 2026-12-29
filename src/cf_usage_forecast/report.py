@@ -63,7 +63,7 @@ def chart(e: Entry, path: Path) -> None:
     ax.plot(h.index, h.rolling(7, min_periods=1).mean(), color=BLUE, lw=1.6, label="7-day mean")
     if e.fc.outliers.any():
         o = h[e.fc.outliers.reindex(h.index, fill_value=False)]
-        ax.plot(o.index, o.values, "x", color="crimson", ms=6, label="outlier (modeled as jumps)")
+        ax.plot(o.index, o.values, "x", color="crimson", ms=6, label="outlier (flagged)")
     if len(e.fc.dates) and e.fc.weekly_bands is not None:
         d, wb = e.fc.dates, e.fc.weekly_bands
         ax.fill_between(d, wb[0], wb[4], color=ORANGE, alpha=0.15, lw=0, label="95% interval")
@@ -123,8 +123,9 @@ def summary_rows(entries: list[Entry], horizon: int) -> list[dict[str, str]]:
                 f"({human(fc.total_next['p10'], m.unit)} to "
                 f"{human(fc.total_next['p90'], m.unit)})"
             )
-            # Run-rate from the outlier-cleaned last 28 days, scaled to the horizon.
-            run = fc.fitted_history.iloc[-28:].mean() * len(fc.dates)
+            # Run-rate: the raw last-28-day mean shown in the table, scaled to the horizon.
+            # Raw, not outlier-cleaned, because the forecast puts spikes back as jumps.
+            run = recent * len(fc.dates)
             vs = pct(fc.total_next["p50"] / run - 1) if run > 0 else "n/a"
         elif len(fc.dates):
             nxt = (
@@ -166,27 +167,38 @@ read (one day of margin inside notOlderThan, capped by --max-days), excluding to
 The project README has the full method and the validation table.
 
 - Scale: models run on log(1 + value); quantiles transform back exactly.
+- Level shifts: binary segmentation on the 7-day rolling median (complete weeks) finds
+  steps of at least 2.7x, measured locally by a line-plus-step fit with the trend
+  removed, that clearly beat a local straight line;
+  models, coverage rules and the trend test use only the current regime (28 days min).
 - Outliers: weekday-aware Hampel filter (7-day median plus weekday effect, 3.5 robust
   standard deviations). Flagged days are replaced for fitting, marked x on the charts,
   and return in the simulation as jumps at a Jeffreys estimate of their rate with a
   bootstrapped size. A history with no spikes gets no jump risk.
-- Models: seasonal naive (benchmark, and the fallback when nothing beats it); recent
-  level with a zero-centered drift sized by the Theil-Sen slope uncertainty; ETS with
-  a damped trend and weekly seasonality (dropped if the fit does not converge); robust
-  trend (Theil-Sen slope pivoted at mid-history, normal slope draws fitted to its 95%
-  interval, one-week block bootstrap of residuals).
+- Models: seasonal naive (the cross-validation benchmark); recent level with a
+  zero-centered drift sized by the Theil-Sen slope uncertainty (also the fallback when
+  no model beats the benchmark); ETS with a damped trend and weekly seasonality
+  (dropped if the fit does not converge); robust trend (Theil-Sen slope pivoted at
+  mid-history, normal slope draws fitted to its 95% interval, one-week block bootstrap).
 - Selection: rolling-origin cross-validation (up to 4 folds, 7 to 28 days ahead, MASE),
-  with outlier cleaning inside each training fold. Models that beat the benchmark and
-  score within 5% of the best are pooled with equal weight. If the horizon is longer
-  than the history and some model beat the benchmark, the robust trend is added as a
-  hedge, since cross-validation cannot test year-long trend persistence.
+  with outlier cleaning and level-shift detection inside each training fold. Models
+  that beat the benchmark and score within 5% of the best are pooled with equal weight.
+  If the horizon is longer than the regime and the robust trend scores within 25% of
+  the best, it is added as a hedge, since cross-validation cannot test year-long trend
+  persistence.
+- Guardrail: no simulated day above 10x the highest day in the regime (usage units);
+  a model whose final paths, spikes included, pass that on more than 5% of days is
+  dropped and named in the notes. If every model breaks it, there is no forecast.
 - Intervals: about 2,000 simulated paths split across the pooled models. Totals are
   quantiles of path sums. Chart bands are quantiles of each path's 7-day mean.
-- Trend test: Mann-Kendall and Theil-Sen on full weekly totals (at least 8), on elapsed
-  time. No autocorrelation correction: treat p-values near 0.05 as borderline.
-- Confidence: none (< 28 days, no forecast), low (< 90), moderate (< 365), good.
-  Forecasts extend the recent trend with its uncertainty; they cannot foresee events
-  the data has not shown.
+- Trend test: Mann-Kendall and Theil-Sen on full weekly totals of the regime (at least
+  13 weeks), on elapsed time. No autocorrelation correction: treat p-values near 0.05
+  as borderline.
+- Change vs now: forecast total against the raw last-28-day mean times the horizon
+  (flows), or the horizon median against the latest value (levels).
+- Confidence: none (< 28 observed days, no forecast), low (< 90), moderate (< 365),
+  good, counted on the modeled regime. Forecasts extend the recent pattern with its
+  uncertainty; they cannot foresee events the data has not shown.
 """
 
 

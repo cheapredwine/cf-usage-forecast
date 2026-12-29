@@ -70,7 +70,9 @@ def analyze(
         if s.empty or s.isna().all() or (s.fillna(0) == 0).all():
             continue  # nothing used: nothing to forecast or chart
         fc = stats.forecast(key, s, kind=m.kind, horizon=horizon, seed=seed)
-        entries.append(report.Entry(m, s, fc, stats.trend_test(s)))
+        # Trend over the modeled regime only: across a level shift the jump reads as growth.
+        regime = s.loc[fc.fit_start :] if fc.fit_start is not None else s
+        entries.append(report.Entry(m, s, fc, stats.trend_test(regime)))
     warnings = sorted({w for st in status for w in st.warnings})
     return report.write(
         out, entries, status, title=title, subtitle=subtitle, warnings=warnings, horizon=horizon

@@ -94,32 +94,56 @@ Per metric, on log(1 + daily value):
 1. **Outliers.** Weekday-aware Hampel filter: 7-day centered median plus a per-weekday
    effect, then 3.5 robust standard deviations. Flagged days are replaced by the
    expected value for fitting and shown as x on the charts.
-2. **Models.** Seasonal naive (weekly random walk; the benchmark). Recent level (weekday
+2. **Level shifts.** Usage often jumps between levels (a demo starts, a test ends)
+   instead of trending. Binary segmentation on the 7-day rolling median (complete weeks
+   only, so a weekly on/off cycle is not a shift) tries split points (both sides 21
+   days or more) in order of how well two means separate the series, and takes the
+   first where a local "line plus step" fit, within 21 days of the break, measures a
+   step of at least a factor of e (about 2.7x) and 3 robust noise SDs with the local
+   trend removed, leaving under 35% of a straight line's error. The size is judged
+   only locally, because a slope against the jump can hide it from any whole-series
+   comparison. This keeps a steady ramp (even +300% a year) from being cut into steps
+   while finding staircases, a late jump after a long ramp, and jumps against a slope.
+   Steps of 5x or more are found reliably; under heavy day-to-day noise a 4x step is
+   missed now and then and a step near 3x more often than not, in which case the
+   forecast fits older data. Models and the trend test use only the current
+   regime, widened to 28 days if the shift is newer. The 28-day and 80%-observed
+   coverage rules apply to that window.
+3. **Models.** Seasonal naive (weekly random walk; the benchmark). Recent level (weekday
    bootstrap, no trend in the median, plus a zero-centered drift sized by the Theil-Sen
    slope uncertainty). ETS(A, Ad, A): damped additive trend, weekly seasonality,
    bootstrapped residuals (statsmodels). Robust trend: Theil-Sen slope, weekday
    profile, one-week moving-block bootstrap of residuals, slope drawn from a normal
    fitted to its 95% interval and pivoted at mid-history (so uncertainty grows with
    distance from the data).
-3. **Selection.** Rolling-origin cross-validation (up to 4 folds, 7 to 28 days ahead),
-   scored by MASE; outlier cleaning runs inside each training fold, holdouts are scored
-   as observed. An ETS fit that does not converge is dropped. Models that beat the benchmark and are within 5% of the best are
+4. **Selection.** Rolling-origin cross-validation (up to 4 folds, 7 to 28 days ahead),
+   scored by MASE; outlier cleaning and level-shift detection run on each fold's
+   training prefix only, and holdouts are scored as observed. An ETS fit that does not converge is dropped. The long-horizon hedge
+   (below) is added only when the robust trend scores within 25% of the best model. Models that beat the benchmark and are within 5% of the best are
    combined with equal weight (simulated paths pooled). When the horizon is longer than
-   the history and some model beat the benchmark, the robust trend is added as a hedge, because a 28-day
+   the history, some model beat the benchmark and the robust trend is competitive, it is
+   added as a hedge, because a 28-day
    validation cannot tell whether growth lasts a year.
-4. **Spikes.** Outlier days return in the simulation as jumps, at a Jeffreys estimate
+5. **Spikes.** Outlier days return in the simulation as jumps, at a Jeffreys estimate
    of the historical rate ((k + 0.5) / (n + 1)) and a bootstrapped historical size. A
    history with no spikes has no sizes to draw from, so it gets no jump risk.
-5. **Intervals and totals.** About 2,000 simulated paths, split evenly across the
+6. **Intervals and totals.** About 2,000 simulated paths, split evenly across the
    combined models. Bands are path quantiles; the 12-month total and its interval are
    quantiles of path sums, which keeps the correlation between days (adding daily
    quantiles would assume every day lands on the same quantile).
-   Charts show bands of each path's 7-day mean.
-6. **Trend test.** Weekly totals (full weeks, at least 8) remove the weekday cycle.
+   Charts show bands of each path's 7-day mean. No simulated day may exceed 10x the
+   highest day in the modeled window (in usage units). Each model's final paths, spikes
+   included, are checked: a model with more than 5% of its days above the cap is dropped
+   (it is extrapolating, not following the data), and the report says so. If no model
+   beats the benchmark, the forecast falls back to the recent level, not the
+   benchmark's weekly random walk, which compounds every historical swing over a year.
+   If every model, the fallback included, breaks the cap, there is no forecast.
+7. **Trend test.** On the modeled regime only (after the last level shift). Weekly
+   totals (full weeks, at least 13) remove the weekday cycle.
    Mann-Kendall (Kendall tau against time) for significance, Theil-Sen for the
    annualized growth rate and its 95% interval. Neither corrects for autocorrelation
    between weeks, so treat p-values near 0.05 as borderline.
-7. **Confidence tier.** By observed days, not span: none (< 28 observed days, or under
+8. **Confidence tier.** By observed days, not span: none (< 28 observed days, or under
    80% of the span observed; no forecast), low (< 90), moderate (< 365), good (365 or
    more). The History column shows observed of span when they differ. Yearly seasonality is not modeled: that needs two years.
 
@@ -133,9 +157,9 @@ so each figure has a sampling error of about 7 points. Reproduce with
 | History | Horizon | Scenario | Spikes/yr | 80% band | 95% band |
 | --- | --- | --- | --- | --- | --- |
 | 180 d | 60 d | growth continues | 0 | 0.78 | 0.90 |
-| 180 d | 60 d | growth continues | 2 | 0.65 | 0.72 |
-| 180 d | 60 d | growth continues | 6 | 0.72 | 0.90 |
-| 365 d | 365 d | growth continues | 2 | 0.88 | 0.97 |
+| 180 d | 60 d | growth continues | 2 | 0.62 | 0.75 |
+| 180 d | 60 d | growth continues | 6 | 0.72 | 0.88 |
+| 365 d | 365 d | growth continues | 2 | 0.90 | 1.00 |
 | 90 d | 365 d | growth continues | 2 | 0.90 | 1.00 |
 | 90 d | 365 d | growth stops at the forecast start | 2 | 0.93 | 0.97 |
 
@@ -145,9 +169,10 @@ short histories run wide, by design. Without the long-horizon hedge, 80% coverag
 the 90-day "growth continues" row was 0.57. Tests keep two calibration checks (60-day
 and 365-day totals) and fail if coverage collapses.
 
-Known limits: the seasonal naive model is also the fallback when nothing beats it, and
-its weekly random walk is not calibrated for year-long totals; the report says when it
-was used. Offline CSVs with missing days are put back on a daily calendar and the gaps
+Real-data lesson (Dec 29, 2026): the first live run on a demo account produced 12-month
+totals far beyond the run rate, because its series jump between levels and the
+synthetic validation had none. The level-shift, hedge-gate, fallback and cap rules came
+from that run; `tests/test_stats.py` reproduces its shapes. Offline CSVs with missing days are put back on a daily calendar and the gaps
 filled with the last observation (never scored in cross-validation).
 
 Real usage has events no model has seen (launches, migrations, churn). Read a 12-month
