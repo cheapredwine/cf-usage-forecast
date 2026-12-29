@@ -1,0 +1,18 @@
+# Python-generated files
+__pycache__/
+*.py[oc]
+build/
+dist/
+wheels/
+*.egg-info
+
+# Virtual environments
+.venv
+
+# Usage pulls and reports contain account data: never commit
+output/
+
+# Real secrets live in secrets/; only the README and *.example stubs are tracked
+secrets/*
+!secrets/README.md
+!secrets/*.example
