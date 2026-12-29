@@ -3,6 +3,8 @@ name = "cf-usage-forecast"
 version = "0.1.0"
 description = "Pull Cloudflare account usage from the GraphQL Analytics API and forecast the next 12 months with prediction intervals."
 readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
 authors = [
     { name = "Jason Sherron", email = "jsherron@cloudflare.com" }
 ]
