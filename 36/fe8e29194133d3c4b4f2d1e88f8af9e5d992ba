@@ -1,0 +1,26 @@
+README.md
+  h_5158a477a6231b 44-45,47,49-63
+secrets/README.md
+  h_5158a477a6231b 8-9
+secrets/cloudflare-account-id.example
+  h_5158a477a6231b 1-2
+src/cf_usage_forecast/cli.py
+  h_5158a477a6231b 18,81,89-95
+src/cf_usage_forecast/client.py
+  h_5158a477a6231b 20-23,50-51,56,59-90
+tests/conftest.py
+  h_5158a477a6231b 1-12
+tests/test_cli.py
+  h_5158a477a6231b 2,125-154
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "36fe8e29194133d3c4b4f2d1e88f8af9e5d992ba",
+  "prompts": {},
+  "humans": {
+    "h_5158a477a6231b": {
+      "author": "Jason Sherron <jsherron@cloudflare.com>"
+    }
+  }
+}
