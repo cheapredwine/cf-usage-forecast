@@ -10,8 +10,8 @@ a self-contained HTML report (plus Markdown, PNG charts and CSVs).
 
 Local command-line tool (Python 3.14, uv). Read-only: the client allows exactly three
 routes on `api.cloudflare.com` (`GET /accounts`, `GET /zones`, `POST /graphql` with
-query operations only) and refuses anything else. Default account: **JSherron Test
-Account**.
+query operations only) and refuses anything else. The account to read comes from the
+configured account ID (see "API token") or `--account-name`; there is no default.
 
 ## Quick start
 
@@ -25,7 +25,7 @@ Other commands:
 
 ```bash
 uv run cf-usage-forecast run --only http workers r2_storage   # some datasets
-uv run cf-usage-forecast run --account-name "Other Account"
+uv run cf-usage-forecast run --account-name "Example Account"
 uv run cf-usage-forecast analyze output/<run>/usage.csv       # re-run stats offline
 uv run cf-usage-forecast run --horizon 180 --max-days 365
 make verify                                                   # lint + tests

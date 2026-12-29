@@ -18,7 +18,6 @@ from .catalog import CATALOG, all_metrics
 from .client import ApiError, Client, load_account_id, load_token
 
 ROOT = Path(__file__).resolve().parents[2]
-DEFAULT_ACCOUNT = "JSherron Test Account"
 
 
 def _today() -> dt.date:
@@ -86,11 +85,12 @@ def analyze(
     )
 
 
-def resolve_account(client: Client, name: str) -> tuple[str, str]:
+def resolve_account(client: Client, name: str | None) -> tuple[str, str]:
     """Return (account ID, display name) for the account to read.
 
     Uses the ID from CLOUDFLARE_ACCOUNT_ID or secrets/cloudflare-account-id when set;
-    otherwise looks the account up by exact name in the accounts the token can list.
+    otherwise looks the account up by exact name (--account-name) in the accounts the
+    token can list. There is no built-in default account.
     """
     env = load_account_id()
     if env:
@@ -98,8 +98,13 @@ def resolve_account(client: Client, name: str) -> tuple[str, str]:
         try:
             names = {a.get("id"): a.get("name") for a in client.accounts()}
         except ApiError:
-            return env, name
-        return env, names.get(env) or name
+            return env, name or "account"
+        return env, names.get(env) or name or "account"
+    if not name:
+        raise ApiError(
+            "No account selected: put the account ID in secrets/cloudflare-account-id "
+            "(mode 0600), set CLOUDFLARE_ACCOUNT_ID, or pass --account-name"
+        )
     try:
         accts = client.accounts()
     except ApiError as e:
@@ -212,8 +217,8 @@ def main(argv: list[str] | None = None) -> int:
     r = sub.add_parser("run", parents=[common], help="pull from the API, then analyze")
     r.add_argument(
         "--account-name",
-        default=DEFAULT_ACCOUNT,
-        help=f"account to read (default {DEFAULT_ACCOUNT!r}); CLOUDFLARE_ACCOUNT_ID overrides",
+        help="exact account name to read, when no account ID is configured "
+        "(secrets/cloudflare-account-id or CLOUDFLARE_ACCOUNT_ID take precedence)",
     )
     r.add_argument("--max-days", type=int, default=730, help="cap on history per dataset")
     r.add_argument(
