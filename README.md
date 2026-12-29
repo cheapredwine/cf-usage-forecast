@@ -1,5 +1,9 @@
 # cf-usage-forecast
 
+> ⚠️ **NOT OFFICIAL CLOUDFLARE.** Not affiliated with or endorsed by Cloudflare, Inc.
+> NO WARRANTIES, EXPRESS OR IMPLIED. Effectively untested demo code — read everything
+> and dry-run before you run. You assume all risk. See [DISCLAIMER.md](./DISCLAIMER.md).
+
 Pulls a Cloudflare account's daily usage from the GraphQL Analytics API, tests each
 series for a trend, forecasts the next 12 months with prediction intervals, and writes
 a self-contained HTML report (plus Markdown, PNG charts and CSVs).
