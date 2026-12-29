@@ -1,0 +1,16 @@
+.github/workflows/verify.yml
+  h_5158a477a6231b 1-18
+AGENTS.md
+  h_5158a477a6231b 5-7
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "7b3515c798cb48c87e1eec2daa0d0b3cf582c60d",
+  "prompts": {},
+  "humans": {
+    "h_5158a477a6231b": {
+      "author": "Jason Sherron <jsherron@cloudflare.com>"
+    }
+  }
+}
